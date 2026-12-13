@@ -424,3 +424,18 @@ export class Race {
         }
     }
 }
+
+/**
+ * A car's best lap on a map from storage (seconds), or null: what the garage's lap step shows.
+ * Read-only; a best lap kept under the old per-map key counts for Buggy 01, the only car then.
+ */
+export function bestLap(mapId: string, profile: string): number | null {
+    try {
+        const key = `rcng.best.${mapId}.${profile}`
+        const raw = localStorage.getItem(key) ?? (profile === 'buggy01' ? localStorage.getItem(`rcng.best.${mapId}`) : null)
+        const saved = JSON.parse(raw ?? 'null') as LapRecord | null
+        return saved && typeof saved.time === 'number' ? saved.time : null
+    } catch {
+        return null
+    }
+}

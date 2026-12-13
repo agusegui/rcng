@@ -26,6 +26,7 @@ export const mars: MapDef = {
     id: 'mars',
     name: 'Mars Crater Run',
     tagline: 'Basalt, a canyon jump, a frozen lake and a crater rim. Heavy on the ground, light in the air.',
+    blurb: 'A canyon jump and a frozen lake.',
     seed: 2033,
     airGravity: 0.55,
     floor: -5,

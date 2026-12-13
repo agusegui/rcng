@@ -1,6 +1,9 @@
 # Map engine
 
-A map is **data** (`MapDef` in `src/world/map/types.ts`). `World` turns it into a playable lap: road, terrain, props, physics, sky and race gates. There are three maps, listed by id in `src/world/maps/index.ts` and picked with `?map=<id>`: **Red Mesa Loop** (`redMesa`, the default), **Mars Crater Run** (`mars`) and **Moon Rift Run** (`moon`).
+A map is **data** (`MapDef` in `src/world/map/types.ts`). `World` turns it into a playable lap: road, terrain, props, physics, sky and race gates. There are three maps, listed by id in `src/world/maps/index.ts`: **Red Mesa Loop** (`redMesa`, the default), **Mars Crater Run** (`mars`) and **Moon Rift Run** (`moon`). The player picks one on the garage's LAP step, which remembers it as `rcng.map`; `?map=<id>` picks one for a visit without saving it.
+
+- **Lap previews** (`src/world/maps/laps.ts`): the garage draws every lap's card from its `MapDef` without building the world. `sampleTrack(def)` (the pure half of `Track`: centre line, widths, banking, surfaces, whoops) gives the outline and length, and `trackMix(samples)` gives the same mix the loaded lap's `Track.mix()` does, so a hovered lap scores the build exactly as racing it would. A gap shorter than 4% of the lap's extent is drawn that wide, so the Moon's 7 m rift shows on a card. `MapDef.blurb` is the card's line (the longer `tagline` is the HUD's).
+- **Switching** reloads the page (see `switchLap` in `main.ts`): a `World` has no teardown, and the race, rivals and HUD map are built for one lap.
 
 ```
 MapDef ─► Track    closed spline → samples every ~1.5 m → road mesh, kerbs, start line,
@@ -192,6 +195,6 @@ On maps, `FollowCamera.chase` lazily swings the azimuth behind the direction of 
 2. **Tracks drawn in Paper.** A track sketch on the RCNG board, exported as a path, becomes control points (x/z from the path; y, width and surface from labelled stops). The lore and the track card share one source.
 3. **Surface splat texture.** Move the terrain surface map into a data texture (folio's approach) for a TSL terrain material: tire trails, wet mud darkening and dust masks then come from the same texture the physics samples.
 4. **Trails and particles.** Tire marks into a render target (folio), dust on sand and dirt, splash at the ford, all keyed to the wheel's surface.
-5. **More maps.** Night lighting, and point-to-point stages that reuse `Track` without `closed`. A lap picker in the paddock instead of `?map=`.
+5. **More maps.** Night lighting, and point-to-point stages that reuse `Track` without `closed`. (The lap picker is done: the garage's LAP step.)
 6. **Ghost and leaderboard.** Record `{t, position, quaternion}` at 10 Hz on best laps and replay a translucent buggy.
 7. **Draw calls.** Merge the 31 suspension-rig parts into one `BatchedMesh` per car, and the race furniture into the scenery instancing.

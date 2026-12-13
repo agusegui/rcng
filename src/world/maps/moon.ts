@@ -27,6 +27,7 @@ export const moon: MapDef = {
     id: 'moon',
     name: 'Moon Rift Run',
     tagline: 'Grey dust, a rift to jump, an ice field and a ridge to climb. Earth overhead, a third of a g in the air.',
+    blurb: 'Jump the rift in a third of a g.',
     seed: 1969,
     airGravity: 0.35,
     // The rift floor sits ~11 m down: deep enough to keep a car that drops in, so it can drive out

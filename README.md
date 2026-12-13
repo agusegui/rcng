@@ -59,7 +59,7 @@ A build-your-car racing game, grown one validated slice at a time. Tyres, turbos
 
 ```bash
 pnpm install
-pnpm dev            # http://localhost:5173   (?debug tweak panel, ?map=mars Mars Crater Run, ?map=moon Moon Rift Run, ?map=proving surface grid,
+pnpm dev            # http://localhost:5173   (?debug tweak panel, ?map=mars|moon|redMesa a lap without saving it (the garage's LAP step picks and remembers one), ?map=proving surface grid,
                     #  ?rivals=0 drive alone, ?rivals=<car|name,…> pick them, ?peace weapons silent, ?mute,
                     #  ?view=chase|iso road camera, ?fps frame stats, ?ui=kit the HUD kit on a bench)
 pnpm build          # typecheck + production build
@@ -88,7 +88,7 @@ pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 | Respawn (at the last checkpoint on a lap; in the tent, back on the deck) | R | Create (View) |
 | Start the lights / restart from the grid | Enter (or throttle at the grid) | Options (Menu) |
 | Paddock ↔ race | G; Enter or the Race button leaves the tent | touchpad click (none on Xbox); ✕ (A) or Options leaves the tent |
-| In the paddock: fit the previous / next part, previous / next category | ← → / ↑ ↓ (or A D / W S) | left stick (repeats while held) or d-pad |
+| In the paddock: fit the previous / next part (on the LAP step: load the previous / next lap), previous / next category | ← → / ↑ ↓ (or A D / W S) | left stick (repeats while held) or d-pad |
 | Road camera: isometric (default) / chase | C (remembered) | L3 (click the left stick) |
 | Orbit / zoom camera | drag / wheel | right stick (eases back when let go) |
 
@@ -131,6 +131,8 @@ Parts live in `src/data/parts.ts`, builds and the build sheet in `src/data/build
 The stock engine (first block, street cams, first intake) is the identity, so a stock build drives exactly as before. The launch figures measured for the old shared engines no longer apply; the families still need their launch runs.
 
 **You can see what's fitted.** Each car's engines are low-poly models (`public/models/engines/<car>.glb`) bolted into its bay, with the turbo's plumbing generated between the parts' ports (`src/vehicle/Plumbing.ts`). The Block, Cams, Intake and Turbo tabs open the hood and move the camera in close, looking down into the bay. A rear-engined car (Safari 02) turns round on the deck to show its lid. Hovering a card tries that part on in the bay without fitting it. The engine idles on its mounts and rocks under throttle. Bays, fit envelopes, mounts and exhaust tips are specified in [`docs/ASSET_CONTRACT.md`](docs/ASSET_CONTRACT.md#engine-bay).
+
+**Picking the lap.** The builder's steps are 01 LAP, 02 CAR, 03 PARTS, 04 RACE. The LAP step's cards are the laps. Each shows its outline from above (with a break where the Moon's rift leaves no road), how the current build fits it against stock, and this car's best lap there. The loaded lap wears the red ring. Hovering a lap scores the build against it on the sheet. Picking one (click, or ← →) remembers it (`rcng.map`) and reloads into that world's paddock under a short dark curtain with the lap's name, then reopens on the LAP step with the same car. A world isn't swapped in place, because its terrain, colliders, race and the HUD's map are all built for one lap; a fresh page builds the next one in under a second. `?map=` still picks a lap for one visit without saving it, and a pick made from such an address keeps the address in step.
 
 The build sheet's **lap fit** is a heuristic, not a simulation. It weighs each terrain rating by how much of the lap is tarmac, dirt, whoops, sand and mud (`Track.mix()`), relative to the stock build. On Red Mesa, which is a third tarmac, the diesel nets about ±0% and the coilovers about +7%. On a muddier map the ranking would change.
 
@@ -300,14 +302,14 @@ src/physics    Rapier world + surfaces, VehiclePhysics (folio PhysicsVehicle por
 src/vehicle    Player (input → controls), VehicleVisual (+ hood), SuspensionRig, PartsVisual (engine + turbo in the bay), Plumbing (headers, pipes, tips), fitCheck (dev), Livery (runtime repaint), asset loading, placeholders
 src/world      World (map engine entry), Tent (the paddock), noise, TestTrack (?map=proving)
 src/world/map  types (MapDef), Track, Terrain, Scenery
-src/world/maps index (the ?map= registry), redMesa — the first lap, mars — Mars Crater Run, moon — Moon Rift Run
+src/world/maps index (the lap registry), laps (each lap's outline, length and mix for the garage, without building it), redMesa — the first lap, mars — Mars Crater Run, moon — Moon Rift Run
 src/race       Race — gates, laps, sectors, best lap; Standings — every car's progress, the running order, time gaps; PaceNotes — the lap as rally calls
 src/render     Stage (WebGPU renderer, lights, shadows, sky), FollowCamera (isometric, chase, showroom, shake)
 src/combat     Combat (weapons, rounds, bombs, blasts, damage, wrecks), Combatant, ArmsVisual (the arsenal on a car), Rivals (AI cars), Fx (tracers, smoke, sparks, folio fireballs), Sfx (WebAudio), Announcer (kill callouts)
 src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the engine hum, whine and tyre synth, on the audio thread), hall (the reverb)
 src/ui/kit     the dash kit: tokens.css (grid, radii, type, depth), skins (per car, with its pod palette), Sheet (SVG at 1:1), Eye, Tach, Pixels, ModeSwitch, Cells, CountWindow, icons, housings
 src/ui/hud     Hud (assembly), signals (engine → HUD contract), Pod, Nav (pace-note route), Console, TrackMap, WorldLayer (tags, lock, marker), messages, layout (1–4 seats), KeyStrip, Gallery (?ui=kit)
-src/ui         Builder (paddock, in the car's skin), Debug
+src/ui         Builder (paddock, in the car's skin; its LAP step), Curtain (the lap switch's), Debug
 src/data       vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), pad (sticks, rumble), parts, arsenal, paint, build — the game's tuning lives here
 art/           refs, palette, Blender build scripts (cars, rig, tyres, engines, arsenal), raw exports, .blend
 ```

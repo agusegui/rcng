@@ -1,0 +1,30 @@
+/* The lap switch's curtain: the wells' near-black, the lap's name in the world's bone. */
+
+.curtain {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: grid;
+    place-items: center;
+    background: #0a0907;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+        opacity 240ms ease,
+        visibility 0s linear 240ms;
+}
+
+.curtain.is-closed {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 240ms ease;
+}
+
+.curtain span {
+    font: 900 22px / 1 var(--font-lcd);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #e9e4d4;
+}

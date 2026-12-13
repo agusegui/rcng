@@ -20,11 +20,12 @@ import { callouts } from './data/callouts'
 import { voiceProfile, type VoiceProfile } from './data/voices'
 import { Physics } from './physics/Physics'
 import { VehiclePhysics, type VehicleControls } from './physics/VehiclePhysics'
-import { COOL_DOWN_SPEED, Race } from './race/Race'
+import { bestLap, COOL_DOWN_SPEED, Race } from './race/Race'
 import { Standings } from './race/Standings'
 import { FollowCamera } from './render/FollowCamera'
 import { Stage } from './render/Stage'
-import { Builder, engineCategories, type Category } from './ui/Builder'
+import { Builder, engineCategories, type Category, type LapOption } from './ui/Builder'
+import { Curtain } from './ui/Curtain'
 import { createDebugPanel } from './ui/Debug'
 import { Hud } from './ui/hud/Hud'
 import { loadArsenal, loadBody, loadEngines, loadTire, loadWeapons } from './vehicle/assets'
@@ -33,17 +34,25 @@ import { Livery } from './vehicle/Livery'
 import { Player } from './vehicle/Player'
 import { VehicleVisual } from './vehicle/VehicleVisual'
 import { maps } from './world/maps'
+import { lapPreview } from './world/maps/laps'
 import { redMesa } from './world/maps/redMesa'
 import { Tent } from './world/Tent'
 import { TestTrack } from './world/TestTrack'
 import { World } from './world/World'
 
 // ?map=mars → Mars Crater Run; ?map=proving → the 3×3 surface test grid from slice 1.
-// Default: the Red Mesa lap.
+// Default: the lap last picked in the garage's lap step, else Red Mesa. `?map=` isn't saved.
 // ?mode=drive skips the paddock and starts on the grid.
 // ?rivals=0 drives alone; ?peace keeps the arsenal bolted on but silent; ?mute starts muted.
 const params = new URLSearchParams(location.search)
-const MAP = params.get('map') ?? redMesa.id
+/** The lap picked in the garage. */
+const MAP_KEY = 'rcng.map'
+/** Set (this tab only) while a lap switch reloads the page: it comes back under the curtain, on the lap step. */
+const SWITCH_KEY = 'rcng.lapSwitch'
+const lapSwitch = takeLapSwitch()
+/** Down before anything else draws, when the page is coming back from a lap switch. */
+const curtain = lapSwitch ? new Curtain(lapSwitch.name, true) : null
+const MAP = initialMap()
 const PROVING_SPAWN = { position: new THREE.Vector3(0, 2.5, 0), yaw: Math.PI * 0.5 }
 /** On the proving grid the rivals are parked target dummies up the start tile, facing back. */
 const PROVING_DUMMIES = [
@@ -61,6 +70,29 @@ const ISO = { phi: Math.PI * 0.28, radius: 54, fov: 22 }
 const CHASE_RADIUS = 13
 
 type Mode = 'garage' | 'drive'
+
+function initialMap(): string {
+    let asked = params.get('map')
+    if (asked === null) {
+        try {
+            asked = localStorage.getItem(MAP_KEY)
+        } catch {
+            asked = null
+        }
+    }
+    return asked === 'proving' || (asked !== null && Object.hasOwn(maps, asked)) ? asked : redMesa.id
+}
+
+function takeLapSwitch(): { name: string } | null {
+    try {
+        const raw = sessionStorage.getItem(SWITCH_KEY)
+        sessionStorage.removeItem(SWITCH_KEY)
+        const parsed = JSON.parse(raw ?? 'null') as { name?: unknown } | null
+        return parsed && typeof parsed.name === 'string' ? { name: parsed.name } : null
+    } catch {
+        return null
+    }
+}
 
 function initialCar(): VehicleId {
     const asked = (params.get('car') ?? localStorage.getItem(CAR_KEY)) as VehicleId | null
@@ -216,9 +248,18 @@ async function start() {
     function previewArmor() {
         arms?.showArmor(armors[partsPreview?.armor ?? build.armor].pieces)
     }
+    /** Every lap for the lap step, judged on the same terrains as the loaded one. */
+    const laps: LapOption[] = Object.values(maps).map((def) => {
+        const preview = lapPreview(def)
+        return { ...preview, mix: Object.fromEntries(Object.entries(preview.mix).filter(([kind]) => terrains.includes(kind as Terrain))) }
+    })
     const builder = new Builder(app, {
         cars: vehicleOrder.map((id) => vehicles[id]),
         track: world && mix ? { name: world.def.name, mix } : null,
+        laps,
+        lapId: world?.def.id ?? null,
+        bestLap,
+        onSelectLap: (id) => switchLap(id),
         goLabel: world ? 'Race' : 'Drive',
         onSelectCar: (id) => void selectCar(id),
         onChange: (change) => setBuild(change),
@@ -230,6 +271,32 @@ async function start() {
             previewArmor()
         },
     })
+
+    /**
+     * A lap picked in the garage: remember it and reload into that world's paddock behind the
+     * curtain. A world isn't swapped in place: its terrain, colliders, race, rivals' line and the
+     * HUD's map are all built for one lap, and a fresh page builds the next in under a second.
+     * The page comes back on the lap step with the same car. A `?map=` (or `?car=`) in the address
+     * follows the switch, so the address stays true; `?mode=` goes (it's back to the garage).
+     */
+    let switchingLap = false
+    function switchLap(id: string) {
+        if (switchingLap || id === world?.def.id || !Object.hasOwn(maps, id)) return
+        switchingLap = true
+        const url = new URL(location.href)
+        try {
+            localStorage.setItem(MAP_KEY, id)
+            sessionStorage.setItem(SWITCH_KEY, JSON.stringify({ name: maps[id].name }))
+        } catch {
+            url.searchParams.set('map', id) // no storage: the address carries it
+        }
+        if (url.searchParams.has('map')) url.searchParams.set('map', id)
+        if (url.searchParams.has('car')) url.searchParams.set('car', carId)
+        url.searchParams.delete('mode')
+        // Flags stay bare (?mute, not ?mute=)
+        url.search = [...url.searchParams].map(([key, value]) => (value ? `${key}=${encodeURIComponent(value)}` : key)).join('&')
+        void new Curtain(maps[id].name, false).close().then(() => location.replace(url))
+    }
 
     // ------------------------------------------------------------------ build
 
@@ -522,8 +589,20 @@ async function start() {
     }
 
     void mountArms()
+    if (lapSwitch) builder.setCategory('lap') // back from a lap switch: on the lap step
     if (mode === 'garage') enterGarage()
     else enterDrive()
+
+    /**
+     * ← → in the garage. On the lap step each one loads a lap, so after a switch they wait for
+     * the curtain and half a second more: a key or stick still held from the last pick would
+     * otherwise chain one reload into the next.
+     */
+    let lapStepsFrom = curtain ? Infinity : 0
+    const stepCard = (step: number) => {
+        if (builder.currentCategory === 'lap' && performance.now() < lapStepsFrom) return
+        builder.stepCard(step)
+    }
 
     inputs.events.on('action', (name, state) => {
         if (!state.active) return
@@ -536,8 +615,8 @@ async function start() {
 
         if (mode === 'garage') {
             // The builder takes the arrows; Enter / G leave the tent
-            if (name === 'left') builder.stepCard(-1)
-            if (name === 'right') builder.stepCard(1)
+            if (name === 'left') stepCard(-1)
+            if (name === 'right') stepCard(1)
             if (name === 'forward') builder.stepCategory(-1)
             if (name === 'backward') builder.stepCategory(1)
             if (name === 'restart' || name === 'garage' || name === 'accept') enterDrive()
@@ -561,7 +640,7 @@ async function start() {
     // The pad's left stick steps the paddock's menus as the arrows do (it repeats while held)
     inputs.events.on('nav', (direction) => {
         if (mode !== 'garage') return
-        if (direction === 'left' || direction === 'right') builder.stepCard(direction === 'left' ? -1 : 1)
+        if (direction === 'left' || direction === 'right') stepCard(direction === 'left' ? -1 : 1)
         else builder.stepCategory(direction === 'up' ? -1 : 1)
     })
 
@@ -659,6 +738,16 @@ async function start() {
     ticker.on(Phase.render, () => stage.render())
 
     await stage.renderer.setAnimationLoop((time) => ticker.update(time))
+    // A few frames in (the first ones compile the new world's shaders), lift the curtain
+    if (curtain) {
+        let frames = 0
+        const wait = () => {
+            if (++frames < 4) return void requestAnimationFrame(wait)
+            curtain.lift()
+            lapStepsFrom = performance.now() + 500
+        }
+        requestAnimationFrame(wait)
+    }
 
     function exposeDev() {
         if (!import.meta.env.DEV) return
@@ -677,5 +766,6 @@ async function start() {
 
 start().catch((error) => {
     console.error(error)
+    curtain?.lift()
     document.body.insertAdjacentHTML('beforeend', `<pre style="position:fixed;inset:24px;color:#e0241b">${String(error)}</pre>`)
 })

@@ -220,6 +220,8 @@ export interface MapDef {
     name: string
     /** One line of lore for the HUD. */
     tagline: string
+    /** A few words for its card in the garage's lap step (two short lines at most). */
+    blurb: string
     seed: number
     terrain: TerrainDef
     track: TrackDef

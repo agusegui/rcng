@@ -63,7 +63,7 @@ const GRID = 12
 const UP = new THREE.Vector3(0, 1, 0)
 
 export class Track {
-    readonly samples: TrackSample[] = []
+    readonly samples: TrackSample[]
     readonly length: number
     readonly spacing: number
     readonly group = new THREE.Group()
@@ -81,7 +81,8 @@ export class Track {
 
     constructor(private readonly def: TrackDef, physics: Physics, seed: number) {
         this.group.name = 'track'
-        const { length, spacing, segmentDistances } = this.sample(def)
+        const { samples, length, spacing, segmentDistances } = sampleTrack(def)
+        this.samples = samples
         this.length = length
         this.spacing = spacing
         this.pointDistances = segmentDistances
@@ -94,128 +95,6 @@ export class Track {
         this.buildColliders(physics)
         this.buildKickers(physics)
         this.buildBridges(physics)
-    }
-
-    // ------------------------------------------------------------------ sampling
-
-    private sample(def: TrackDef) {
-        const points = def.points
-        const n = points.length
-        // Carry attributes forward
-        const widths: number[] = []
-        const surfaces: SurfaceId[] = []
-        const banks: number[] = []
-        const whoops: number[] = []
-        let width = points[0].width ?? 10
-        let surface: SurfaceId = points[0].surface ?? 'asphalt'
-        let whoop = 0
-        for (const point of points) {
-            width = point.width ?? width
-            surface = point.surface ?? surface
-            whoop = point.whoops ?? whoop
-            widths.push(width)
-            surfaces.push(surface)
-            banks.push(point.bank ?? 0)
-            whoops.push(whoop)
-        }
-
-        const curve = new THREE.CatmullRomCurve3(
-            points.map((point) => new THREE.Vector3(point.x, point.y, point.z)),
-            true,
-            'centripetal',
-        )
-
-        // Dense pass, remembering which control segment each point came from
-        const perSegment = 80
-        const dense: { position: THREE.Vector3; t: number; distance: number }[] = []
-        let total = 0
-        for (let k = 0; k <= n * perSegment; k++) {
-            const t = k / (n * perSegment)
-            const position = curve.getPoint(t % 1)
-            if (dense.length) total += position.distanceTo(dense[dense.length - 1].position)
-            dense.push({ position, t, distance: total })
-        }
-        const length = total
-        const segmentDistances = Array.from({ length: n }, (_, i) => dense[i * perSegment].distance)
-
-        const count = Math.round(length / SPACING)
-        const spacing = length / count
-        const startOffset = ((def.startOffset % length) + length) % length
-        let cursor = 0
-
-        for (let i = 0; i < count; i++) {
-            const s = (startOffset + i * spacing) % length
-            // dense is monotonic in distance; restart the cursor when we wrap
-            if (dense[cursor].distance > s) cursor = 0
-            while (cursor < dense.length - 2 && dense[cursor + 1].distance < s) cursor++
-            const a = dense[cursor]
-            const b = dense[cursor + 1]
-            const f = (s - a.distance) / Math.max(b.distance - a.distance, 1e-6)
-            const position = a.position.clone().lerp(b.position, f)
-            const u = (a.t + (b.t - a.t) * f) * n
-            const segment = Math.min(Math.floor(u), n - 1)
-            const local = u - Math.floor(u)
-            const next = (segment + 1) % n
-            const blend = local * local * (3 - 2 * local)
-
-            this.samples.push({
-                position,
-                tangent: new THREE.Vector3(),
-                right: new THREE.Vector3(),
-                width: widths[segment] + (widths[next] - widths[segment]) * blend,
-                bank: banks[segment] + (banks[next] - banks[segment]) * blend, // degrees for now
-                surface: surfaces[segment],
-                distance: i * spacing,
-                curvature: 0,
-                sink: whoops[segment], // whoop amplitude for now
-                whoops: 0,
-                segment,
-                bridge: false,
-                gap: false,
-            })
-        }
-
-        // Rebase segment distances onto the start line
-        const rebased = segmentDistances.map((d) => (((d - startOffset) % length) + length) % length)
-
-        // Tangents, right vectors, curvature
-        const m = this.samples.length
-        const tangentH: THREE.Vector3[] = []
-        for (let i = 0; i < m; i++) {
-            const previous = this.samples[(i - 1 + m) % m].position
-            const following = this.samples[(i + 1) % m].position
-            const tangent = following.clone().sub(previous).normalize()
-            this.samples[i].tangent.copy(tangent)
-            const horizontal = new THREE.Vector3(tangent.x, 0, tangent.z).normalize()
-            tangentH.push(horizontal)
-            this.samples[i].right.set(-horizontal.z, 0, horizontal.x)
-        }
-        const rawCurvature = tangentH.map((_, i) => {
-            const a = tangentH[(i - 2 + m) % m]
-            const b = tangentH[(i + 2) % m]
-            return (a.z * b.x - a.x * b.z) / (4 * spacing)
-        })
-        const smooth = (values: number[], radius: number) =>
-            values.map((_, i) => {
-                let sum = 0
-                for (let k = -radius; k <= radius; k++) sum += values[(i + k + m) % m]
-                return sum / (radius * 2 + 1)
-            })
-        const curvature = smooth(rawCurvature, 6)
-        const whoopAmplitude = smooth(this.samples.map((sample) => sample.sink), 6)
-
-        for (let i = 0; i < m; i++) {
-            const sample = this.samples[i]
-            sample.curvature = curvature[i]
-            const autoBank = THREE.MathUtils.clamp(def.bankGain * curvature[i], -def.maxBank, def.maxBank)
-            sample.bank = THREE.MathUtils.degToRad(autoBank + sample.bank)
-            const amplitude = whoopAmplitude[i]
-            if (amplitude > 0.001) sample.position.y += amplitude * (0.5 - 0.5 * Math.cos((2 * Math.PI * sample.distance) / 8))
-            sample.sink = 0.14 + amplitude * 0.7
-            sample.whoops = amplitude
-        }
-
-        return { length, spacing, segmentDistances: rebased }
     }
 
     private markBridges(): void {
@@ -316,12 +195,7 @@ export class Track {
 
     /** What the lap is made of, by share of distance (dirt with rollers counts as whoops). */
     mix(): Partial<Record<SurfaceId | 'whoops', number>> {
-        const mix: Partial<Record<SurfaceId | 'whoops', number>> = {}
-        for (const sample of this.samples) {
-            const kind = sample.surface === 'dirt' && sample.whoops > 0.05 ? 'whoops' : sample.surface
-            mix[kind] = (mix[kind] ?? 0) + 1 / this.samples.length
-        }
-        return mix
+        return trackMix(this.samples)
     }
 
     /** Sample index at a distance from the start line. */
@@ -650,4 +524,140 @@ export class Track {
 
     /** Up vector helper for consumers placing props on the road. */
     static readonly up = UP
+}
+
+/**
+ * The lap's centre line, every ~1.5 m from the start line: positions, tangents, widths, banking,
+ * surfaces and whoops. Pure (no physics, no meshes), so the garage can preview a lap without
+ * building it; Track builds the road and its colliders on top.
+ */
+export function sampleTrack(def: TrackDef): { samples: TrackSample[]; length: number; spacing: number; segmentDistances: number[] } {
+    const samples: TrackSample[] = []
+    const points = def.points
+    const n = points.length
+    // Carry attributes forward
+    const widths: number[] = []
+    const surfaces: SurfaceId[] = []
+    const banks: number[] = []
+    const whoops: number[] = []
+    let width = points[0].width ?? 10
+    let surface: SurfaceId = points[0].surface ?? 'asphalt'
+    let whoop = 0
+    for (const point of points) {
+        width = point.width ?? width
+        surface = point.surface ?? surface
+        whoop = point.whoops ?? whoop
+        widths.push(width)
+        surfaces.push(surface)
+        banks.push(point.bank ?? 0)
+        whoops.push(whoop)
+    }
+
+    const curve = new THREE.CatmullRomCurve3(
+        points.map((point) => new THREE.Vector3(point.x, point.y, point.z)),
+        true,
+        'centripetal',
+    )
+
+    // Dense pass, remembering which control segment each point came from
+    const perSegment = 80
+    const dense: { position: THREE.Vector3; t: number; distance: number }[] = []
+    let total = 0
+    for (let k = 0; k <= n * perSegment; k++) {
+        const t = k / (n * perSegment)
+        const position = curve.getPoint(t % 1)
+        if (dense.length) total += position.distanceTo(dense[dense.length - 1].position)
+        dense.push({ position, t, distance: total })
+    }
+    const length = total
+    const segmentDistances = Array.from({ length: n }, (_, i) => dense[i * perSegment].distance)
+
+    const count = Math.round(length / SPACING)
+    const spacing = length / count
+    const startOffset = ((def.startOffset % length) + length) % length
+    let cursor = 0
+
+    for (let i = 0; i < count; i++) {
+        const s = (startOffset + i * spacing) % length
+        // dense is monotonic in distance; restart the cursor when we wrap
+        if (dense[cursor].distance > s) cursor = 0
+        while (cursor < dense.length - 2 && dense[cursor + 1].distance < s) cursor++
+        const a = dense[cursor]
+        const b = dense[cursor + 1]
+        const f = (s - a.distance) / Math.max(b.distance - a.distance, 1e-6)
+        const position = a.position.clone().lerp(b.position, f)
+        const u = (a.t + (b.t - a.t) * f) * n
+        const segment = Math.min(Math.floor(u), n - 1)
+        const local = u - Math.floor(u)
+        const next = (segment + 1) % n
+        const blend = local * local * (3 - 2 * local)
+
+        samples.push({
+            position,
+            tangent: new THREE.Vector3(),
+            right: new THREE.Vector3(),
+            width: widths[segment] + (widths[next] - widths[segment]) * blend,
+            bank: banks[segment] + (banks[next] - banks[segment]) * blend, // degrees for now
+            surface: surfaces[segment],
+            distance: i * spacing,
+            curvature: 0,
+            sink: whoops[segment], // whoop amplitude for now
+            whoops: 0,
+            segment,
+            bridge: false,
+            gap: false,
+        })
+    }
+
+    // Rebase segment distances onto the start line
+    const rebased = segmentDistances.map((d) => (((d - startOffset) % length) + length) % length)
+
+    // Tangents, right vectors, curvature
+    const m = samples.length
+    const tangentH: THREE.Vector3[] = []
+    for (let i = 0; i < m; i++) {
+        const previous = samples[(i - 1 + m) % m].position
+        const following = samples[(i + 1) % m].position
+        const tangent = following.clone().sub(previous).normalize()
+        samples[i].tangent.copy(tangent)
+        const horizontal = new THREE.Vector3(tangent.x, 0, tangent.z).normalize()
+        tangentH.push(horizontal)
+        samples[i].right.set(-horizontal.z, 0, horizontal.x)
+    }
+    const rawCurvature = tangentH.map((_, i) => {
+        const a = tangentH[(i - 2 + m) % m]
+        const b = tangentH[(i + 2) % m]
+        return (a.z * b.x - a.x * b.z) / (4 * spacing)
+    })
+    const smooth = (values: number[], radius: number) =>
+        values.map((_, i) => {
+            let sum = 0
+            for (let k = -radius; k <= radius; k++) sum += values[(i + k + m) % m]
+            return sum / (radius * 2 + 1)
+        })
+    const curvature = smooth(rawCurvature, 6)
+    const whoopAmplitude = smooth(samples.map((sample) => sample.sink), 6)
+
+    for (let i = 0; i < m; i++) {
+        const sample = samples[i]
+        sample.curvature = curvature[i]
+        const autoBank = THREE.MathUtils.clamp(def.bankGain * curvature[i], -def.maxBank, def.maxBank)
+        sample.bank = THREE.MathUtils.degToRad(autoBank + sample.bank)
+        const amplitude = whoopAmplitude[i]
+        if (amplitude > 0.001) sample.position.y += amplitude * (0.5 - 0.5 * Math.cos((2 * Math.PI * sample.distance) / 8))
+        sample.sink = 0.14 + amplitude * 0.7
+        sample.whoops = amplitude
+    }
+
+    return { samples, length, spacing, segmentDistances: rebased }
+}
+
+/** What a lap is made of, by share of distance (dirt with rollers counts as whoops). */
+export function trackMix(samples: readonly TrackSample[]): Partial<Record<SurfaceId | 'whoops', number>> {
+    const mix: Partial<Record<SurfaceId | 'whoops', number>> = {}
+    for (const sample of samples) {
+        const kind = sample.surface === 'dirt' && sample.whoops > 0.05 ? 'whoops' : sample.surface
+        mix[kind] = (mix[kind] ?? 0) + 1 / samples.length
+    }
+    return mix
 }

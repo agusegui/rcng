@@ -18,6 +18,7 @@ export const redMesa: MapDef = {
     id: 'redMesa',
     name: 'Red Mesa Loop',
     tagline: 'Tarmac, hard-pan, sand wash and a creek ford — pick the tire that loses least.',
+    blurb: 'Tarmac, a sand wash and a creek ford.',
     seed: 1987,
     terrain: {
         size: 400,

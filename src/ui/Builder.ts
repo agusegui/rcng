@@ -5,8 +5,9 @@
 //   cards  what you have: the open category's parts, each with its lap fit and price;
 //   sheet  what it does: the build's lap fit vs stock, by terrain, and its stats.
 //
-// A stepper over the scene says where you are in the flow (car → parts → race); the go key
-// sits under the sheet. Hovering a card tries it on (the sheet previews it); clicking, or
+// A stepper over the scene says where you are in the flow (lap → car → parts → race); the go
+// key sits under the sheet. The lap step's cards are the laps: picking one loads that world
+// (main.ts reloads the page into its paddock), and hovering one judges the build against it. Hovering a card tries it on (the sheet previews it); clicking, or
 // ← →, fits it. Nothing else is printed: no key hints, no captions.
 //
 // Every part is unlocked for now; prices are shown so the shop can slot in when races start
@@ -19,14 +20,17 @@ import { blockOrder, camOrder, families, intakeOrder, type EngineBuild } from '.
 import { shockOrder, shocks, turboOrder, turbos } from '../data/parts'
 import { tireOrder, tires } from '../data/tires'
 import type { VehicleId, VehicleSpec } from '../data/vehicles'
+import type { LapPreview } from '../world/maps/laps'
+import { formatTime } from './hud/messages'
 import { skins } from './kit/skins'
 import './kit/tokens.css'
 import './builder.css'
 
-export type Category = 'car' | 'paint' | 'tire' | 'block' | 'cams' | 'intake' | 'turbo' | 'shocks' | 'gun' | 'rockets' | 'bombs' | 'armor'
+export type Category = 'lap' | 'car' | 'paint' | 'tire' | 'block' | 'cams' | 'intake' | 'turbo' | 'shocks' | 'gun' | 'rockets' | 'bombs' | 'armor'
 
-/** In ↑ ↓ order. The car is step one, so it has no rail row; the parts sit in the rail's four groups. */
+/** In ↑ ↓ order. The lap and the car are steps, so they have no rail row; the parts sit in the rail's four groups. */
 const categories: { id: Category; label: string; group?: 'body' | 'engine' | 'chassis' | 'arsenal' }[] = [
+    { id: 'lap', label: 'Lap' },
     { id: 'car', label: 'Car' },
     { id: 'paint', label: 'Paint', group: 'body' },
     { id: 'tire', label: 'Tires', group: 'body' },
@@ -48,6 +52,7 @@ export const engineCategories: Category[] = ['block', 'cams', 'intake', 'turbo']
 const BOARD = { width: 960, height: 540 }
 
 interface Change {
+    lap?: string
     car?: VehicleId
     build?: Partial<Build>
 }
@@ -59,10 +64,14 @@ interface Card {
     /** The render fills the lightbox (cars) instead of sitting in it (parts). */
     cover?: boolean
     swatches?: string[]
+    /** A lap's outline (SVG), inked on the lightbox in place of a render. */
+    outline?: string
     /** What the readout shows where a part shows its fit (a car's code). */
     tag?: string
     /** Null: not for sale (cars). */
     price: number | null
+    /** The readout's right side in place of the price (a lap's best time); lit on the fitted card. */
+    note?: string
     fitted: boolean
     change: Change
     custom?: boolean
@@ -72,6 +81,14 @@ export interface BuilderOptions {
     cars: VehicleSpec[]
     /** The lap the build is judged against (null on the proving grid). */
     track: { name: string; mix: TrackMix } | null
+    /** Every lap, for the lap step (none: no lap step). Their mixes count only the terrains the build is judged on. */
+    laps?: LapOption[]
+    /** The lap that's loaded (null on the proving grid). */
+    lapId?: string | null
+    /** A car's best lap there (seconds), or null. */
+    bestLap?: (lapId: string, car: VehicleId) => number | null
+    /** A lap was picked (it may be the one that's loaded). */
+    onSelectLap?: (id: string) => void
     /** "Race" on a lap, "Drive" on the proving grid. */
     goLabel: string
     onSelectCar: (id: VehicleId) => void
@@ -82,6 +99,9 @@ export interface BuilderOptions {
     /** A card is hovered (its build change), or no longer (null): try it on without fitting it. */
     onPreview?: (change: Partial<Build> | null) => void
 }
+
+/** A lap on the lap step's card: the preview, its mix cut to the terrains a build is judged on. */
+export type LapOption = Omit<LapPreview, 'mix'> & { mix: TrackMix }
 
 const credits = (value: number) => (value === 0 ? 'Stock' : `${value.toLocaleString('en-US')} cr`)
 /** A fit ratio as a signed percentage: +15%, −3%, ±0%. */
@@ -97,11 +117,13 @@ const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export class Builder {
     private readonly root: HTMLElement
     private readonly rows = new Map<Category, HTMLElement>()
-    private readonly steps: Record<'car' | 'parts', HTMLElement>
+    private readonly steps: Partial<Record<'lap' | 'car' | 'parts', HTMLElement>>
+    private readonly trackName: HTMLElement
+    private readonly fitWell: HTMLElement
     private readonly cardRow: HTMLElement
     private readonly stats: HTMLElement
-    private readonly fitTotal: HTMLElement | null
-    private readonly fitRows: HTMLElement | null
+    private readonly fitTotal: HTMLElement
+    private readonly fitRows: HTMLElement
     private category: Category = 'tire'
     /** The part category the PARTS step goes back to. */
     private partCategory: Category = 'tire'
@@ -112,6 +134,9 @@ export class Builder {
 
     constructor(parent: HTMLElement, private readonly options: BuilderOptions) {
         const go = options.goLabel
+        const laps = !!options.laps?.length
+        const step = (index: number, name: string, label: string) =>
+            `<button class="bd-step" type="button" data-step="${name}"><small>${String(index + (laps ? 1 : 0)).padStart(2, '0')}</small>${label}</button>`
         parent.insertAdjacentHTML(
             'beforeend',
             `<div class="bd">
@@ -119,24 +144,21 @@ export class Builder {
                 <div class="bd-mid">
                     <nav class="bd-steps">
                         <div class="bd-steps-well">
-                            <button class="bd-step" type="button" data-step="car"><small>01</small>Car</button>
-                            <button class="bd-step" type="button" data-step="parts"><small>02</small>Parts</button>
-                            <button class="bd-step" type="button" data-step="go"><small>03</small>${go}</button>
+                            ${laps ? '<button class="bd-step" type="button" data-step="lap"><small>01</small>Lap</button>' : ''}
+                            ${step(1, 'car', 'Car')}
+                            ${step(2, 'parts', 'Parts')}
+                            ${step(3, 'go', go)}
                         </div>
                     </nav>
                     <section class="bd-cards"></section>
                 </div>
                 <div class="bd-side">
                     <aside class="bd-sheet bd-housing">
-                        ${
-                            options.track
-                                ? `<span class="bd-track">${options.track.name}</span>
-                                <div class="bd-well bd-fit">
-                                    <div class="bd-fit-head"><b class="bd-fit-total"></b><small>vs stock</small></div>
-                                    <div class="bd-lines bd-fit-rows"></div>
-                                </div>`
-                                : ''
-                        }
+                        <span class="bd-track"></span>
+                        <div class="bd-well bd-fit">
+                            <div class="bd-fit-head"><b class="bd-fit-total"></b><small>vs stock</small></div>
+                            <div class="bd-lines bd-fit-rows"></div>
+                        </div>
                         <div class="bd-well bd-lines bd-stats"></div>
                     </aside>
                     <div class="bd-go-housing bd-housing"><button class="bd-go" type="button">${go}</button></div>
@@ -147,12 +169,19 @@ export class Builder {
         this.root = root
         this.cardRow = root.querySelector('.bd-cards')!
         this.stats = root.querySelector('.bd-stats')!
-        this.fitTotal = root.querySelector('.bd-fit-total')
-        this.fitRows = root.querySelector('.bd-fit-rows')
-        this.steps = { car: root.querySelector('[data-step="car"]')!, parts: root.querySelector('[data-step="parts"]')! }
+        this.trackName = root.querySelector('.bd-track')!
+        this.fitWell = root.querySelector('.bd-fit')!
+        this.fitTotal = root.querySelector('.bd-fit-total')!
+        this.fitRows = root.querySelector('.bd-fit-rows')!
+        this.steps = {
+            lap: root.querySelector<HTMLElement>('[data-step="lap"]') ?? undefined,
+            car: root.querySelector<HTMLElement>('[data-step="car"]')!,
+            parts: root.querySelector<HTMLElement>('[data-step="parts"]')!,
+        }
 
-        this.steps.car.addEventListener('click', () => this.setCategory('car'))
-        this.steps.parts.addEventListener('click', () => this.setCategory(this.partCategory))
+        this.steps.lap?.addEventListener('click', () => this.setCategory('lap'))
+        this.steps.car!.addEventListener('click', () => this.setCategory('car'))
+        this.steps.parts!.addEventListener('click', () => this.setCategory(this.partCategory))
         root.querySelector('[data-step="go"]')!.addEventListener('click', () => options.onGo())
         root.querySelector('.bd-go')!.addEventListener('click', () => options.onGo())
 
@@ -250,7 +279,7 @@ export class Builder {
 
     setCategory(category: Category): void {
         this.category = category
-        if (category !== 'car') this.partCategory = category
+        if (category !== 'car' && category !== 'lap') this.partCategory = category
         this.setPreview(null)
         this.renderRail()
         this.rows.get(category)?.scrollIntoView({ block: 'nearest' }) // the rail scrolls on short screens
@@ -260,12 +289,14 @@ export class Builder {
 
     /** ↑ ↓: previous / next category (the car sits above Paint). */
     stepCategory(step: number): void {
-        const index = categories.findIndex((c) => c.id === this.category)
-        this.setCategory(categories[(index + step + categories.length) % categories.length].id)
+        const order = categories.filter((c) => c.id !== 'lap' || this.options.laps?.length)
+        const index = order.findIndex((c) => c.id === this.category)
+        this.setCategory(order[(index + step + order.length) % order.length].id)
     }
 
     /** ← →: fit the neighbouring card of the open category. */
     stepCard(step: number): void {
+        if (this.category === 'lap') return this.stepLap(step)
         if (this.category === 'car') return this.stepCar(step)
         const fitted = this.cards.findIndex((card) => card.fitted)
         const next = this.cards[(fitted + step + this.cards.length) % this.cards.length]
@@ -277,9 +308,18 @@ export class Builder {
         this.options.onSelectCar(order[(order.indexOf(this.car.id) + step + order.length) % order.length])
     }
 
+    /** ← →: load the neighbouring lap. */
+    private stepLap(step: number): void {
+        const laps = this.options.laps ?? []
+        const at = laps.findIndex((lap) => lap.id === this.options.lapId)
+        const next = laps[(at + step + laps.length) % laps.length]
+        if (next) this.options.onSelectLap?.(next.id)
+    }
+
     private apply(change: Change): void {
         this.preview = null
         this.options.onPreview?.(null)
+        if (change.lap) this.options.onSelectLap?.(change.lap)
         if (change.car) this.options.onSelectCar(change.car)
         if (change.build) this.options.onChange(change.build)
     }
@@ -293,9 +333,8 @@ export class Builder {
     // ------------------------------------------------------------------ render
 
     private renderRail(): void {
-        const onCar = this.category === 'car'
-        this.steps.car.classList.toggle('is-active', onCar)
-        this.steps.parts.classList.toggle('is-active', !onCar)
+        const on = this.category === 'lap' || this.category === 'car' ? this.category : 'parts'
+        for (const [name, button] of Object.entries(this.steps)) button?.classList.toggle('is-active', name === on)
         for (const [id, row] of this.rows) row.classList.toggle('is-active', id === this.category)
         this.rows.get('cams')!.textContent = families[this.car.id].camLabel
     }
@@ -304,7 +343,12 @@ export class Builder {
         this.cards = this.cardsFor(this.category)
         // A part's fit: the lap with it fitted, vs stock. Printed only where it tells the cards apart.
         const mix = this.options.track?.mix
-        const fits = mix && this.category !== 'car' ? this.cards.map((card) => trackFit(this.car.id, { ...this.build, ...card.change.build }, mix).total) : null
+        const fits =
+            this.category === 'lap'
+                ? this.cards.map((card) => trackFit(this.car.id, this.build, this.lap(card.change.lap)!.mix).total) // the build on each lap
+                : mix && this.category !== 'car'
+                  ? this.cards.map((card) => trackFit(this.car.id, { ...this.build, ...card.change.build }, mix).total)
+                  : null
         const telling = !!fits && new Set(fits.map(percent)).size > 1
         this.cardRow.dataset.category = this.category
         this.cardRow.innerHTML = this.cards.map((card, index) => this.cardHtml(card, index, telling ? fits![index] : null)).join('')
@@ -323,7 +367,9 @@ export class Builder {
     private cardHtml(card: Card, index: number, fit: number | null): string {
         const box = card.swatches
             ? `<div class="bd-box is-paint">${card.swatches.map((color) => `<i style="background:${color}"></i>`).join('')}</div>`
-            : `<div class="bd-box${card.cover ? ' is-cover' : ''}">${card.thumb ? `<img src="${card.thumb}" alt="" draggable="false">` : ''}</div>`
+            : card.outline
+              ? `<div class="bd-box is-lap">${card.outline}</div>`
+              : `<div class="bd-box${card.cover ? ' is-cover' : ''}">${card.thumb ? `<img src="${card.thumb}" alt="" draggable="false">` : ''}</div>`
         const chips =
             card.custom && card.fitted
                 ? `<div class="bd-chips">${(Object.keys(swatches) as (keyof PaintColors)[])
@@ -336,7 +382,14 @@ export class Builder {
                       .join('')}</div>`
                 : ''
         const left = fit !== null ? `<b class="${tone(fit)}">${percent(fit)}</b>` : card.tag ? `<b>${card.tag}</b>` : '<b></b>'
-        const right = card.fitted ? '<span class="is-lit">Fitted</span>' : card.price !== null ? `<span>${credits(card.price)}</span>` : ''
+        const right =
+            card.note !== undefined
+                ? `<span class="${card.fitted ? 'is-lit' : ''}">${card.note}</span>`
+                : card.fitted
+                  ? '<span class="is-lit">Fitted</span>'
+                  : card.price !== null
+                    ? `<span>${credits(card.price)}</span>`
+                    : ''
         return `<div class="bd-card${card.fitted ? ' is-fitted' : ''}${card.custom ? ' is-custom' : ''}" role="button" tabindex="-1" data-index="${index}">
             ${box}
             <span class="bd-card-name">${card.name}</span>
@@ -349,6 +402,16 @@ export class Builder {
         const build = this.build
         const car = this.car.id
         switch (category) {
+            case 'lap':
+                return (this.options.laps ?? []).map((lap) => ({
+                    name: lap.name,
+                    tagline: `${Math.round(lap.length)} m · ${lap.blurb}`,
+                    outline: lapOutline(lap),
+                    price: null,
+                    note: formatTime(this.options.bestLap?.(lap.id, car) ?? null, 1),
+                    fitted: lap.id === this.options.lapId,
+                    change: { lap: lap.id },
+                }))
             case 'car':
                 return this.options.cars.map((spec) => ({
                     name: spec.name,
@@ -417,13 +480,21 @@ export class Builder {
         )
     }
 
+    private lap(id: string | undefined): LapOption | null {
+        return this.options.laps?.find((lap) => lap.id === id) ?? null
+    }
+
     private renderSheet(): void {
         if (!this.car) return
         const preview = this.preview
         const target: Build = preview?.build ? { ...this.build, ...preview.build } : this.build
 
-        if (this.fitTotal && this.fitRows && this.options.track) {
-            const { mix } = this.options.track
+        // The lap it's judged on: a hovered lap card's, else the loaded one's (none on the proving grid)
+        const shown = (preview?.lap ? this.lap(preview.lap) : null) ?? this.options.track
+        this.trackName.style.display = this.fitWell.style.display = shown ? '' : 'none'
+        if (shown) {
+            const { mix } = shown
+            this.trackName.textContent = shown.name
             const fit = trackFit(this.car.id, target, mix)
             this.fitTotal.textContent = percent(fit.total)
             this.fitTotal.className = `bd-fit-total ${tone(fit.total)}`
@@ -450,6 +521,32 @@ export class Builder {
             })
             .join('')
     }
+}
+
+/**
+ * A lap from above, fitted into its lightbox (x right, z down, as the race map draws it before
+ * it turns): a soft road under a fine line, broken where a gap leaves no road, and the start
+ * line across it.
+ */
+function lapOutline(lap: LapOption): string {
+    const points = lap.outline.runs.flat()
+    const xs = points.map(([x]) => x)
+    const zs = points.map(([, z]) => z)
+    const [minX, maxX, minZ, maxZ] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]
+    // The box draws at about 96 × 52 px: the start tick is 10 px long whatever the lap's size
+    const perPixel = Math.max((maxX - minX) / 96, (maxZ - minZ) / 52)
+    const d = lap.outline.runs.map((run) => `M${run.map(([x, z]) => `${x} ${z}`).join(' L')}${lap.outline.closed ? 'Z' : ''}`).join(' ')
+    const [[ax, az], [bx, bz]] = lap.start
+    const [cx, cz] = [(ax + bx) / 2, (az + bz) / 2]
+    const across = Math.hypot(bx - ax, bz - az) || 1
+    const reach = (5 * perPixel) / across
+    const tick = `M${cx - (bx - ax) * reach} ${cz - (bz - az) * reach} L${cx + (bx - ax) * reach} ${cz + (bz - az) * reach}`
+    const pad = 6 * perPixel
+    return `<svg viewBox="${minX - pad} ${minZ - pad} ${maxX - minX + pad * 2} ${maxZ - minZ + pad * 2}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+        <path class="bd-lap-road" d="${d}" vector-effect="non-scaling-stroke"/>
+        <path class="bd-lap-line" d="${d}" vector-effect="non-scaling-stroke"/>
+        <path class="bd-lap-start" d="${tick}" vector-effect="non-scaling-stroke"/>
+    </svg>`
 }
 
 /** A part's card: what every catalogue part shares. */
