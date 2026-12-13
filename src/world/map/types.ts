@@ -1,0 +1,252 @@
+// Map definitions are plain data. The engine (World) turns one into terrain, road,
+// scenery, physics and race gates. Inspired by folio-2025's world, which is authored in
+// Blender with naming conventions; here a map is a TypeScript object for now, so a lap
+// can be tweaked and reloaded instantly. The same shape could later be filled from
+// Blender `ref*` empties or a path drawn in Paper.
+
+import type { SurfaceId } from '../../data/surfaces'
+
+/** A control point of the closed centre line. Attributes carry forward until changed. */
+export interface TrackPoint {
+    x: number
+    z: number
+    /** Road height (m). */
+    y: number
+    /** Road width (m). */
+    width?: number
+    /** Surface of the road from this point on. */
+    surface?: SurfaceId
+    /** Extra bank in degrees on top of the automatic corner banking (+ = right edge up). */
+    bank?: number
+    /** Rolling "whoops" from this point on: bump height (m). 0 turns them off. */
+    whoops?: number
+}
+
+export interface KickerDef {
+    /** Control point the ramp is placed relative to. */
+    point: number
+    /** Metres after (or before, if negative) that point where the ramp's lip sits. */
+    offset: number
+    /** Up-ramp length (m). */
+    length: number
+    height: number
+    /** Flat deck after the lip (m). Default 2. */
+    table?: number
+    /** Landing ramp length (m). Default 1.6 × length. */
+    landing?: number
+    /** Fraction of the road width the ramp covers. */
+    widthRatio?: number
+}
+
+/** A stretch of road carried over the ground (a canyon) instead of resting on it. */
+export interface BridgeDef {
+    /** Control point the span is placed relative to. */
+    point: number
+    /** Metres after (or before) that point where the span starts. */
+    offset: number
+    length: number
+}
+
+/**
+ * A gap in the road: no deck and no road surface, so whatever the ground does there (a rift) is
+ * open. Put a kicker before it: a car either clears it or drops in.
+ */
+export interface GapDef {
+    /** Control point the gap is placed relative to. */
+    point: number
+    /** Metres after (or before) that point where the gap starts. */
+    offset: number
+    length: number
+}
+
+export interface SectorDef {
+    name: string
+    /** Control-point index where the sector starts (sector 0 starts at the start line). */
+    fromPoint: number
+}
+
+export interface TrackDef {
+    points: TrackPoint[]
+    /** Metres after point 0 where the start/finish line sits. */
+    startOffset: number
+    /** Automatic banking: degrees per (1/m) of curvature, clamped to maxBank. */
+    bankGain: number
+    maxBank: number
+    sectors: SectorDef[]
+    kickers: KickerDef[]
+    bridges?: BridgeDef[]
+    gaps?: GapDef[]
+    /** Road colours per surface, over the desert defaults (Track.ts `roadColors`). */
+    colors?: Partial<Record<SurfaceId, string>>
+}
+
+export interface MesaDef {
+    x: number
+    z: number
+    radius: number
+    height: number
+}
+
+export interface WaterwayDef {
+    /** Polyline the creek follows; the last point may end in a pond. */
+    points: [number, number][]
+    width: number
+    depth: number
+    /** Water surface height. */
+    level: number
+    pond?: { x: number; z: number; radius: number; depth: number }
+}
+
+/** Smooth rounded hill (cosine falloff). */
+export interface MoundDef {
+    x: number
+    z: number
+    radius: number
+    height: number
+}
+
+/** An impact crater: a bowl sunk `depth` below the ground inside a raised rim `rim` high. */
+export interface CraterDef {
+    x: number
+    z: number
+    /** Centre to the crest of the rim (m). */
+    radius: number
+    depth: number
+    rim: number
+}
+
+/** A dry canyon carved along a polyline: steep walls, `depth` deep, `width` across the floor. */
+export interface CanyonDef {
+    points: [number, number][]
+    width: number
+    depth: number
+    /** Fraction of its length each open end ramps up over. Default 0.22: shorter is steeper. */
+    taper?: number
+    /** Across how many metres each wall falls. Default 3, near-sheer; wider draws cleaner on the grid. */
+    wall?: number
+}
+
+/** Parallel dune ridges inside a soft circle, crests running across `direction` (degrees). */
+export interface DuneFieldDef {
+    x: number
+    z: number
+    radius: number
+    height: number
+    wavelength: number
+    direction: number
+}
+
+/** A frozen lake: ground levelled to `level` inside a wobbly outline, its cover `surface`. */
+export interface LakeDef {
+    x: number
+    z: number
+    radius: number
+    level: number
+    surface: SurfaceId
+}
+
+/** Off-road ground inside the circle reads as `surface` (soft-edged by noise). */
+export interface ZoneDef {
+    x: number
+    z: number
+    radius: number
+    surface: SurfaceId
+}
+
+/** Terrain colours, over the desert defaults (Terrain.ts `palette`). */
+export type TerrainColor = 'sand' | 'sandShade' | 'hardpan' | 'rock' | 'rockBand' | 'mesaTop' | 'mud' | 'ice' | 'snow' | 'basalt'
+
+export interface TerrainDef {
+    /** Side length of the square play area (m). */
+    size: number
+    /** Heightfield cells per side (physics and render share the grid). */
+    cells: number
+    hills: { amplitude: number; scale: number }
+    /** Raised rim that closes the play area. */
+    rim: { start: number; height: number }
+    mesas: MesaDef[]
+    mounds: MoundDef[]
+    creek?: WaterwayDef
+    craters?: CraterDef[]
+    canyons?: CanyonDef[]
+    dunes?: DuneFieldDef[]
+    lakes?: LakeDef[]
+    /** Ground-cover zones, checked before the base/patch cover. */
+    zones?: ZoneDef[]
+    /** Off-road ground cover. */
+    ground: { base: SurfaceId; patches: SurfaceId; patchAmount: number }
+    palette?: Partial<Record<TerrainColor, string>>
+}
+
+export interface EnvironmentDef {
+    skyTop: string
+    skyHorizon: string
+    fog: { color: string; near: number; far: number }
+    sun: { color: string; intensity: number; direction: [number, number, number] }
+    hemisphere: { sky: string; ground: string; intensity: number }
+    /** Flat discs on the sky dome (a far sun, moons), by direction from the ground. */
+    bodies?: { direction: [number, number, number]; size: number; color: string }[]
+}
+
+export interface SceneryDef {
+    rocks: number
+    cacti: number
+    shrubs: number
+    palms: number
+    backdropMesas: number
+    /** Rock, backdrop and tyre-wall colours, over the desert ones. */
+    rockColors?: string[]
+    backdropColors?: string[]
+    tireColors?: string[]
+    /** The start straight's grandstand. Default true. */
+    grandstand?: boolean
+    /** Props from a Blender kit (/models/worlds/<kit>.glb), instanced. */
+    kit?: KitDef
+}
+
+/**
+ * A world's prop kit: one glb whose top-level nodes are props, each placed by rules. `scatter`
+ * spreads `count` of a prop over free ground (`near` keeps them within `radius` of a point);
+ * `at` puts one at an exact spot (y from the terrain, `yaw` in degrees).
+ */
+export interface KitDef {
+    url: string
+    scatter?: { prop: string; count: number; clearance: number; scale: [number, number]; near?: { x: number; z: number; radius: number }; collide?: boolean }[]
+    at?: { prop: string; x: number; z: number; yaw: number; scale?: number; collide?: boolean }[]
+}
+
+export interface MapDef {
+    id: string
+    name: string
+    /** One line of lore for the HUD. */
+    tagline: string
+    seed: number
+    terrain: TerrainDef
+    track: TrackDef
+    environment: EnvironmentDef
+    scenery: SceneryDef
+    /** The garage tent, set back from the road and opening toward it. */
+    paddock?: PaddockDef
+    /** Gravity scale on a car with no wheel on the ground: < 1 floats the jumps (low-g worlds). */
+    airGravity?: number
+    /** A car below this height is out (a crater bowl, a canyon floor) and goes back on the road. Default −20. */
+    floor?: number
+}
+
+export interface PaddockDef {
+    /** Along the track from the start line (m). */
+    distance: number
+    /** -1 = left of the direction of travel, 1 = right. */
+    side: -1 | 1
+    /** From the road edge to the tent's centre (m). */
+    offset: number
+}
+
+/** A circle of terrain levelled to one height (tent pads), blended back over `blend` m. */
+export interface FlatPad {
+    x: number
+    z: number
+    radius: number
+    blend: number
+    height: number
+}

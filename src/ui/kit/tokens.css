@@ -1,0 +1,95 @@
+/* RCNG UI kit: the v3 grid spec (Paper, "UI — Dash v3 · Grid").
+
+   4 px base, 8 px layout. Housings, modules, gaps and padding are multiples of 8; lamps,
+   windows, text boxes and insets multiples of 4. Only 1–2 px strokes fall off the grid.
+   Radius chain: glass 4 → bezel 8 → housing 16 (outer = inner + inset).
+   Depth is a shadow on the wrapper, never drawn; rims and borders are structure.
+   State is colour only, on one shape. Everything at 1:1. */
+
+:root {
+    --u: 4px;
+    --u2: 8px;
+
+    --r-glass: 4px;
+    --r-bezel: 8px;
+    --r-housing: 16px;
+
+    --font-label: 'Archivo Narrow', 'Archivo', system-ui, sans-serif;
+    --font-plate: 'Archivo', system-ui, sans-serif;
+    --font-lcd: 'Doto', ui-monospace, monospace;
+    --font-mono: 'Share Tech Mono', ui-monospace, monospace;
+    /* Labels: Archivo Narrow 700, 10 px caps, 0.6 px tracking */
+    --label: 700 10px / 12px var(--font-label);
+    --tracking: 0.6px;
+
+    --depth: 0 0 0 1px rgb(0 0 0 / 0.35), 0 2px 4px rgb(0 0 0 / 0.18), 0 12px 24px -8px rgb(0 0 0 / 0.45);
+    --depth-low: 0 0 0 1px rgb(0 0 0 / 0.35), 0 2px 4px rgb(0 0 0 / 0.18);
+
+    --p1: #e0241b;
+    --p2: #2e6bff;
+    --p3: #1fa463;
+    --p4: #f2b705;
+    --ai: #8c8c84;
+    --signal: #e0241b;
+    --slip: #ff9a1f;
+
+    /* World tags: a cream card, navy ink */
+    --tag-card: #efecdf;
+    --tag-ink: #233f7a;
+    --tag-track: #d8d3c2;
+
+    /* Key caps */
+    --cap-top: #f4f1e8;
+    --cap-bottom: #c9c5b8;
+    --cap-ink: #1a1a1a;
+
+    /* Graphite: the shared housing, and the garage's default before a car is chosen */
+    --housing-a: #2e2e2e;
+    --housing-b: #121212;
+    --drum-ink: #f2f0e8;
+    --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+html,
+body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #d6dbe0;
+    font-family: var(--font-plate);
+    color: #111111;
+    -webkit-font-smoothing: antialiased;
+    font-synthesis: none;
+}
+
+#app canvas {
+    display: block;
+    touch-action: none;
+}
+
+/* A key cap: 16 px square, r4, printed in Archivo 800. Wide caps (⇧, RB, SEL) grow by 4s. */
+.cap {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: linear-gradient(var(--cap-top), var(--cap-bottom));
+    box-shadow: inset 0 -1px 0 rgb(0 0 0 / 0.25);
+    font: 800 10px / 16px var(--font-plate);
+    color: var(--cap-ink);
+}
+
+/* A housing's outline only shows where the system draws its own colours (forced colours):
+   elsewhere it's transparent, so it costs nothing and never shifts the grid. */
+@media (forced-colors: active) {
+    .pod,
+    .console,
+    .tag-card,
+    .keystrip {
+        outline: 1px solid CanvasText;
+    }
+}

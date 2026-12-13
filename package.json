@@ -1,0 +1,30 @@
+{
+  "name": "rcng",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "optimize": "node scripts/optimize-models.mjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d": "0.21.0",
+    "three": "0.187.0",
+    "tweakpane": "4.0.5"
+  },
+  "devDependencies": {
+    "@gltf-transform/cli": "4.5.1",
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
+    "@gltf-transform/functions": "4.5.1",
+    "@tweakpane/core": "^2.0.5",
+    "@types/three": "0.187.0",
+    "meshoptimizer": "^1.3.0",
+    "typescript": "^7.0.2",
+    "vite": "8.4.2",
+    "vite-plugin-wasm": "3.6.0"
+  }
+}

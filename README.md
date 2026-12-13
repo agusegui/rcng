@@ -1,0 +1,325 @@
+# RCNG
+
+A build-your-car racing game, grown one validated slice at a time. Tyres, turbos, engines and add-ons each change how a car handles different terrain.
+
+**Today:** six cars and an open-air paddock where you build them: paint, tyres, an engine of the car's own you upgrade part by part, turbo and shocks, each a trade-off you can feel on the lap. Then you arm them and race three rivals who are armed too.
+
+- **Slice 1:** the tyre garage on a proving grid with six surfaces.
+- **Slice 2:** a timed lap, **Red Mesa Loop**, built by a small map engine. Over 696 m it runs on asphalt, dirt, sand and a mud creek ford. Laps, sectors, best lap, start lights and a minimap are included.
+- **Suspension rig:** a visible linkage (A-arms, coilovers, CV axles, tie rods and a working steering wheel) keeps the wheels attached to the body through jumps.
+- **Slice 3:** a second car, **Safari 02**, a lifted rear-engine rally coupe. It is an original design drawn from the Car 02 reference on the Paper board, with no badges or lettering.
+  - It has its own palette, body and rig, built from the shared rig script.
+  - Car switching works in the garage (‹ › or V); the tyre stays mounted.
+  - Best laps are kept per car.
+- **Slice 4:** the **paddock** and the **builder**. The game boots in the paddock beside the Red Mesa start straight. It began as a striped tent; on 2026-12-12 the roof came off. It's now an open pad: the car on a turntable, a backdrop with the team sign between two floodlight masts, and bunting down the sides. The showroom camera looks down on the car at about 32°.
+  - Six categories: car, paint, tyres, engine, turbo, shocks. Every part is a set of multipliers on the car spec, and each stock part is the identity, so a stock build drives exactly as before.
+  - Hovering a card previews its stat deltas; the build sheet scores the build against the lap's surface mix.
+  - Each car keeps its own build. Prices and tiers are shown, and everything is unlocked until prizes and a shop arrive.
+- **Slice 5:** **an engine per car.** Each car has its own engine family, designed for its bay with a hood-open concept and an upgrade sheet from Nano Banana 3.
+  - The family suits the car: an iron straight-four/six in the buggy, an air-cooled flat four/six in the rear of the Safari, a rotary in the Wedge, a truck V6/V8 in the Trail, a twin-cam sixteen-valve four laid sideways in the Hatch, and a long-stroke overland four, also sideways, in the Ridge.
+  - You upgrade it by parts: the **block** (more cylinders or rotors), the **cams** (ports on the rotary; they also repaint the covers) and the **intake**. That makes 27 engines per car.
+  - The turbo brings its plumbing: headers from every port, the feed, the downpipe, the charge pipe to the intake, and its own tail tips.
+  - Nothing passes through the hood. Every part is built inside its bay's measured envelope, and `rcng.fitCheck()` re-checks all 216 assembled combinations, pipes included.
+- **Slice 6:** **the arsenal**: racing little wars. Four new builder slots under an **Arsenal** heading:
+  - **Gun.** A swivel gun on a post that tracks whoever is ahead inside its arc. Choose the **Rattler** (wood stock, curved magazine), the **Twin Rattler** behind a riveted shield, or the six-barrel **Buzzsaw**, which spins up before it fires.
+  - **Rockets.** A pod on each side, fired left, right, left… Each tube rearms on its own, and the rounds sit visibly in the tubes. **Darts** fly straight, **Hornet Pods** lean toward a target, and **Seekers** lock on.
+  - **Bombs.** Dropped from the back. **Pucks** sit armed with a blinking light, **Barrels** roll after you on a short fuse, and the **Cluster Can** pops open into four bomblets.
+  - **Armor.** **Grille Kit**, **Riveted Plates** or **Juggernaut** (with a ram on the nose). Each tier adds hull and shrugs off part of every hit, but adds weight: launch and top end drop.
+  - Every car has its own brackets, built off its structure to its hard points (`arms` in `vehicles.ts`), and its own armour pieces fitted to its panels. Hovering an armour card tries it on in the paddock.
+  - **Blasts** are folio-2025's explosion: every car in the radius is thrown out and up, and its fireball is folio's, ported. Bombs caught in a blast go off in a chain.
+  - At zero hull you are **wrecked**: the car burns dark for 3 s, then comes back on the road with a blinking shield. A hard **ram** hurts the car that was hit (double with a ram nose).
+  - **Three rivals** race the lap from the grid with their own loadouts and fight each other as much as you. There are six regulars, one per car: Sidewinder (Buggy), Dune Baron (Safari), Neon Knife (Wedge), Big Iron (Trail), Lamplighter (Hatch) and Cold Front (Ridge). The three after your car in the line-up take the grid, wrapping round, so every car meets every other; `?rivals=hatch05,ridge06` (car ids or names) picks them outright. On the proving grid they are parked target dummies.
+  - The HUD shows hull, the three weapons with ammo and rearm, a lock bracket, name tags with hull, hit markers, a kill feed and wrecks (see [The HUD](#the-hud)). All sounds are synthesised (M mutes).
+- **Slice 7:** **drive modes.** Every car has a transfer case, and you shift it on the move with X, as in a real 4x4:
+  - **2H, Normal.** High range, and only the car's own axle is driven: the rear, or the front on the transverse Hatch and Ridge. Tall gearing keeps the revs low, so the car is quick and smooth on firm ground.
+  - **4L, 4x4 Low.** Low range, all four wheels driven, centre locked. It pulls from a crawl up steep climbs and through sand and mud. The limiter cuts in around 50 km/h, though (48 for a stock Buggy, 55 for the Wedge), and on grippy ground the locked centre binds in turns.
+  - The mode works through the parts. The engine's character (Nm per hp) decides how badly 2H lugs on a climb, and its top end sets 4L's limiter. The tyres decide how long 2H holds on loose ground: Mud-Terrains stay in 2H through the ford, Sand Paddles stay in 2H on the wash, and Streets bog. They also decide how much 4L binds on tarmac. See [Drive modes](#drive-modes).
+  - The HUD shows a 2H / 4L switch and a tach to the engine family's redline. When the ground asks for the other mode, that side of the switch blinks red. Rivals shift too.
+- **Slice 8:** **drift**, kept simple. Brake while steering and the tail swings out; hold the throttle to keep it out; the car catches itself. There is no drift button, mode or score. Sliding is the quick way round a hairpin, at the cost of speed. A sliding tyre throws up dust (rubber smoke on tarmac), and hisses (it squeals on tarmac). See [Drift](#drift).
+- **Slice 9:** **Mars Crater Run** (`?map=mars`), the second lap and the first world worked up from Nano Banana 3. A performance-first brief (flat colours, few cheap pieces, no realism) produced a concept, a top-down track plan and a prop sheet; the lap, the terrain and a nine-prop Blender kit were built from them. It is 1.06 km and built for the cars as they are now:
+  - a **basalt start straight** for 2H, turbo and fighting;
+  - a **canyon jump**: a half-width kicker before a railed bridge;
+  - a **frozen lake**: a frosted road (snow grip) through an S and a tight hairpin, with bare ice off it, so slide it or skate;
+  - a **24% climb onto a crater rim** (4L if you arrive slow) and a wrap round the rim with the bowl on the inside;
+  - **ochre dune rollers** back to the line.
+  - Gravity is normal with wheels down, so grip, 2H/4L and handling stay as tuned, and **0.55 g in the air**, so jumps and crests float. Fall into the crater or the canyon and you're put back on the road. See [docs/MAP_ENGINE.md](docs/MAP_ENGINE.md#mars-crater-run).
+- **Slice 10:** **car sounds**, synthesised as you drive, with no recordings. The engine is a subtle bass hum, in a hall reverb, that glides through the gears of an automatic gearbox (sound and tach only). The tyres sound on each surface, there are whines and the turbo, and landings thump. Rivals are heard from where they are. See [Car sounds](#car-sounds).
+- **Slice 11:** **Moon Rift Run** (`?map=moon`), the third lap, built straight from the Moon concept (the other half of the Mars NB3 pair) with no new generations; the base props, lander included, are modelled by hand. It is 931 m:
+  - a **base straight** past the domes, the dish and a lander on its pad, with the Earth up in a black sky;
+  - a **west loop and S**, then a hairpin;
+  - the **rift jump**: a full-width kicker off the rift's raised lip, 7 m of open rift, and a landing deck lower down. Flat out, every car clears it; lift and you drop in, then crawl out the rift's south end in 4L (or take a run at it) or press R;
+  - a **fast sweeper round a frozen basin**, with bare ice outside the exit;
+  - a **dirt climb up the ridge** and a crest that floats you down onto the straight.
+  - Normal gravity on the ground and **0.35 g in the air**. See [docs/MAP_ENGINE.md](docs/MAP_ENGINE.md#moon-rift-run).
+
+- **Rendering:** Three.js WebGPU (falls back to WebGL2).
+- **Physics:** Rapier raycast vehicle. The handling is ported from [folio-2025](https://github.com/brunosimon/folio-2025) by Bruno Simon (MIT, see `THIRD_PARTY_NOTICES.md`).
+
+## Run
+
+```bash
+pnpm install
+pnpm dev            # http://localhost:5173   (?debug tweak panel, ?map=mars Mars Crater Run, ?map=moon Moon Rift Run, ?map=proving surface grid,
+                    #  ?rivals=0 drive alone, ?rivals=<car|name,…> pick them, ?peace weapons silent, ?mute,
+                    #  ?view=chase|iso road camera, ?fps frame stats, ?ui=kit the HUD kit on a bench)
+pnpm build          # typecheck + production build
+pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
+```
+
+## Controls
+
+| | Keyboard | Gamepad |
+|---|---|---|
+| Drive / reverse | W S / ↑ ↓ | D-pad, triggers |
+| Rev on the grid (clutch in until the lights go green) | W | right trigger |
+| Steer | A D / ← → | left stick |
+| Turbo charge (3 a lap, refilled at the line) | Shift | B |
+| Brake | B / Ctrl | X |
+| Slide (handbrake) | brake while steering | X while steering |
+| Drive mode: 2H ↔ 4L | X | R3 (click the right stick) |
+| Jump (all hydraulics) | Space; also flips the car back over | Y |
+| Single-corner hydraulics | 1 2 3 4 | |
+| Next / previous tyre | T or ] / [ | |
+| Fire the gun (hold) | F or J | A |
+| Fire rockets (hold: tube after tube) | E or K | RB |
+| Drop a bomb | Q or L | LB |
+| Mute | M | |
+| Next car | V, or ‹ › in the paddock header | |
+| Respawn (at the last checkpoint on a lap; in the tent, back on the deck) | R | Select |
+| Start the lights / restart from the grid | Enter (or throttle at the grid) | Start |
+| Paddock ↔ race | G; Enter or the Race button leaves the tent | |
+| In the paddock: fit the previous / next part, previous / next category | ← → / ↑ ↓ (or A D / W S) | D-pad |
+| Road camera: isometric (default) / chase | C (remembered) | |
+| Orbit / zoom camera | drag / wheel | |
+
+**The road camera is isometric**, in the spirit of the top-down arcade racers. It looks along a fixed compass diagonal, 45° round from straight behind the start, so the opening run goes diagonally up the screen. It sits about 39° down, about 54 m out, with a 22° lens, so it reads nearly flat. The track scrolls under the car and the camera never turns. It leans toward where the car is going and pulls back a little at speed. Drag to look around (it eases back); the wheel zooms. Fog starts further out and the shadow area grows to match (`Stage.setViewDistance`), and weapon sounds are heard from the point the camera looks at, not from the camera. C switches to the old chase camera and remembers the choice (`rcng.view`). The numbers are `ISO` in `src/main.ts`.
+
+**Jump** is an upward impulse through each wheel in contact (`wheels.jumpVelocity`). Apex ≈ 1.8 m, matching folio's hop. Folio extends the suspension 1.6 m instead, which no visible linkage can follow.
+
+`?car=safari02` picks the starting car. Otherwise the game loads the last car you chose, which is stored as `rcng.car`. Swapping cars on a lap puts the new car back on the grid.
+
+## The cars
+
+| | Buggy 01 | Safari 02 | Wedge 03 | Trail 04 | Hatch 05 | Ridge 06 |
+|---|---|---|---|---|---|---|
+| Body | open-top buggy, roll cage, visible steering wheel | closed coupe, fastback, roof rack with a spare | closed wedge coupe, two-tone, black canopy and hatch | open-top 4x4 pickup, roll bar, snorkel, visible steering wheel | lifted 3-door hatch, box flares, four-lamp bar, roof basket with a spare | lifted 5-door crossover, black arch cladding, light bar in the lower grille, roof box on bars |
+| Wheelbase / track | 2.13 m / 1.66 m | 2.30 m / 1.60 m | 2.25 m / 1.78 m | 2.30 m / 1.60 m | 2.42 m / 1.70 m | 2.66 m / 1.70 m |
+| Engine | front, under a rear-hinged hood with a scoop | rear, under a lid hinged at the roof | front, under a hood hinged at the cowl | front, under a hood hinged at the cowl, with a raised dome | front, under a hood hinged at the cowl | front, under a hood hinged at the cowl |
+| Centre of mass | mid-wheelbase | 0.15 m behind it (rear engine, ~57% rear) | 0.13 m ahead of it (rotary over the front axle) | 0.07 m ahead of it (empty bed) | 0.06 m ahead of it (engine over the front axle) | 0.06 m ahead of it (engine over the front axle) |
+| Drive | engine 260, top speed 7.5, steering 0.50 | engine 277, top speed 8.1, steering 0.46 | engine 286, top speed 8.6, steering 0.44 | engine 295, top speed 7.8, steering 0.48 | engine 282, top speed 8.3, steering 0.50 | engine 288, top speed 8.1, steering 0.48 |
+| Autopilot lap (Red Mesa, all-terrain) | 44.90 s | 43.52 s | not timed yet | not timed yet | not timed yet | not timed yet |
+
+All six cars use the same suspension geometry and rest height, so every tyre fits every car; the Wedge, the Hatch and the Ridge only set their wheels wider. Specs are in `src/data/vehicles.ts`.
+
+## The builder
+
+Parts live in `src/data/parts.ts`, builds and the build sheet in `src/data/build.ts`, liveries in `src/data/paint.ts`. Each part has a trade-off you can measure in the sim:
+
+**Turbo is rationed.** A press of Shift lights one charge: about 2 s of boost once the turbo has spooled, then it bleeds off at the turbo's rate. Holding the key doesn't add more, and a press while a charge burns is ignored. A lap holds three charges, refilled when you complete it at the line (a cut lap doesn't count). On the proving grid, where there is no lap, one charge comes back every 10 s. Rivals get the same three, spread over their lap. The numbers are `turboCharges` in `src/data/parts.ts`. Off boost a stock Buggy cruises at about 80 km/h; a charge takes it to about 140 for a couple of seconds.
+
+| Slot | What it changes | The trade |
+|---|---|---|
+| **Engine** (block × cams × intake, `src/data/engines.ts`) | force multiplier blends from `torque` (off the line, and on boggy wheels) to `power` (at speed); the band between them; top speed; steering weight; how deep 2H lugs (Nm per hp) and where 4L's limiter sits | Bigger blocks add both but weigh on the nose (the Trail's big-block steers at 0.86). Rally cams trade top end for low-down pull; race cams the reverse, with a wider band. Stacks rev; the twin intakes add a little of everything. |
+| **Turbo** | boost gain × the car's `boostMultiplier` while a charge burns; spool and bleed times shape each charge | Big Single is huge once lit but takes a second to wake (its charge lasts that much longer, so ask early). Anti-Lag's charge lingers after it ends. |
+| **Shocks** | spring rate, damping, side friction (body roll), rest length (ride height, calibrated in-sim) and coil colour | Coilovers sit 8 cm lower and are flat on tarmac but bounce on whoops. Long-travel bypass sits 8 cm higher and soaks whoops but rolls. |
+| **Tyres** | grip, flow and traction per surface (below) | how long 2H holds on loose ground, and how much 4L binds on tarmac ([Drive modes](#drive-modes)) |
+| **Paint** | 5 palette cells (body, accent, stripe), repainted at runtime | five liveries per car, plus custom swatches |
+| **Arsenal** (gun, rockets, bombs, armour; `src/data/arsenal.ts`) | Firepower and Hull on the build sheet; armour's `load` divides engine force | Firepower costs nothing on the lap, but armour does: Juggernaut nearly doubles a bare car's staying power (+85 hull, −22% per hit) and divides engine force by 1.15 (the sheet shows about −8 launch and −9 top end). |
+
+The stock engine (first block, street cams, first intake) is the identity, so a stock build drives exactly as before. The launch figures measured for the old shared engines no longer apply; the families still need their launch runs.
+
+**You can see what's fitted.** Each car's engines are low-poly models (`public/models/engines/<car>.glb`) bolted into its bay, with the turbo's plumbing generated between the parts' ports (`src/vehicle/Plumbing.ts`). The Block, Cams, Intake and Turbo tabs open the hood and move the camera in close, looking down into the bay. A rear-engined car (Safari 02) turns round on the deck to show its lid. Hovering a card tries that part on in the bay without fitting it. The engine idles on its mounts and rocks under throttle. Bays, fit envelopes, mounts and exhaust tips are specified in [`docs/ASSET_CONTRACT.md`](docs/ASSET_CONTRACT.md#engine-bay).
+
+The build sheet's **lap fit** is a heuristic, not a simulation. It weighs each terrain rating by how much of the lap is tarmac, dirt, whoops, sand and mud (`Track.mix()`), relative to the stock build. On Red Mesa, which is a third tarmac, the diesel nets about ±0% and the coilovers about +7%. On a muddier map the ranking would change.
+
+## The HUD
+
+The UI is a skeuomorphic dash kit: every car's HUD is the cluster it would have from the factory. It has its own housing moulding, bezel metal, gauge ink, lamp and LCD colour (`src/ui/kit/skins.ts`). It's designed in Paper (file RCNG, page "UI — Dash v3 · Grid"), on a 4 / 8 px grid at 1:1:
+
+- **Spacing:** housings, gaps and padding are multiples of 8 px; lamps, windows and insets are multiples of 4.
+- **Radii:** they nest from glass 4 to bezel 8 to housing 16.
+- **Type:** labels are Archivo Narrow at 10 px, gauge numerals Archivo Narrow 600. LCD digits are Doto (10 / 20 / 30 px on the console; the race pod follows its own board, 6 to 16 px). Baselines come from measured cap heights.
+- **State:** shown by colour only, on one shape. Lit means "this one"; red means trouble.
+
+On the lap the HUD is compact for now. It has three parts:
+
+- **The pod** (420 × 112, top-left; Paper board "Kit — Pods with nav · all skins") is ringed by a bevel in the player's colour. It has two round eyes with the same bezel:
+  - **The tach** shows the engine's scale, the speed on a drum and the seat number. Its ring is the three boost charges: lit ones are ready, a draining arc is the charge burning, and a dim one is coming back.
+  - **The nav** is heading-up and short-range, with your car as the arrow low in the middle. The next 140 m of road is lit, the 140 m after that is dimmed, and the rest of the lap is a ghost. The next corner's pace note (for example **2R**, a 2-rated right on the rally scale, 1 = tightest) sits as a tag on its apex. A faint "THEN 4R" shows the corner after, and the distance to the apex is under the car. Its ring counts the race's laps.
+  - **The Wedge** has two pixel screens instead: rev columns, boost and lap pixels, and the route rasterised to dots.
+  - **Between the eyes** are the DRIVE switch (2H | 4L) and the LCD. The LCD shows your place and a 20-character message line: start lights, GO, wrong way, missed CP, sector splits, lap times, wrecks. Otherwise it shows the gap in seconds to the car ahead ("+1.20 TO 3RD") or, when you lead, to the car behind ("LEADING +2.4").
+  - **Below and beside** are ten hull cells, and four arm slots (icon, count, magazine bar): the gun shows RLD while reloading, empty is a red 0, and a homing lock brackets the rockets. The fourth slot is drawn but nothing fills it yet.
+- **The console** (336 × 128, top-right) is the race's own hardware, in neutral graphite. It shows the track map turning with the camera, the lap clock, the running order of all four cars, and the kill feed.
+- **The world layer** holds rival tags, the rockets' lock bracket, hit markers and the red edge when you're hit. Tags never draw under the pod or the console: a blocked tag moves to the car's side, and a blocked lock moves its LOCK chip below the box.
+
+The garage uses the same kit, in the selected car's skin. The category rail is a column of preset buttons with lamps, each part card is a faceplate with its stats as segment cells, and the build sheet is an LCD.
+
+How it's put together (`src/ui/hud`):
+
+- **Contract:** each frame the game reads a driver's car, fight and lap into one plain `DriverSignals` object (`signals.ts`). Instruments only see that, never `VehiclePhysics` or `Combatant`.
+- **Kit:** `src/ui/kit` holds the parts: `Eye` (bezel and arc ring), `Tach`, `Pixels` (the Wedge's screens), `ModeSwitch`, `Cells`, `CountWindow`, `icons`, housings and wells. Each draws once into an SVG `Sheet` and keeps only its moving nodes. An update writes to the DOM only when a value changes. Each car's pod colours are `skin.pod`.
+- **Nav:** `Nav.ts` reads the road ahead from the track samples and the pace notes, and draws it two ways (`NavEye` in perspective, `NavScreen` in pixels). `src/race/PaceNotes.ts` turns a track's curvature into calls once per map, grading each bend by its tightest radius and splitting long sweepers where they open up. Red Mesa reads 4L, 5L, 2L, 2R, 4L, 3L, 4L.
+- **Assembly:** `Hud.ts` is the only file that knows the game. It routes race and combat events to each pod's message line and to the console feed. `layout.ts` places one to four seats: 2P stacks the views with the console on the seam, and 4P uses quarters with a centre pod at the cross. Only one seat is driven today.
+- **Running order and gaps:** `src/race/Standings.ts` tracks every car's progress round the lap, because `Race` follows only the player. It logs when each car first reached every metre, so a gap is how long ago the car ahead was where you are now. `Race.laps` (3) is the race length the nav counts. Closing the last lap is the flag: the race goes to `finished`, finished cars keep their place, and `race.classification` holds the result (see [the race](docs/MAP_ENGINE.md#race)).
+- **Bench:** `?ui=kit` shows all six skins with fake signals and no game, for checking every skin at 1:1.
+
+## How tyres change handling
+
+Every wheel raycasts the ground. The collider it hits reports a **surface** (`src/data/surfaces.ts`), and three numbers come out of each contact:
+
+- **Grip.** `frictionSlip = base × surface.grip × tire.grip[surface]`. This decides how hard you can accelerate, brake and corner before sliding.
+- **Flow.** `surface.flow × tire.flow[surface]`. This scales engine force and top speed: flotation and rolling resistance. Low flow also adds coasting drag, so sand and mud bog you down.
+- **Traction.** A driven tyre can carry `traction.capacity × surface.grip × tire.grip[surface] × its share of the load` of the pull (`src/data/drivetrain.ts`). Beyond that it spins, and a spinning tyre loses side grip too. That is why the drive mode matters: 2H asks its two tyres for double.
+
+The tyre's `lateral` value scales side-friction stiffness, and its radius changes ride height and gearing. Each tyre's grip per surface is on its builder card.
+
+## Drive modes
+
+Folio's car drives all four wheels alike, and nothing limits its pull: in that physics a 2WD car would drive exactly like the 4WD one, and with folio's speed governor even a 20° climb barely slows it. So the transfer case (`src/data/drivetrain.ts`, applied in `VehiclePhysics`) brings in three effects:
+
+- **Traction** (above). 2H's two tyres carry double, so they spin on sand and mud. In 2H the wheels that aren't driven also get shoved through soft ground and drag (`traction.plough`, only where flow is below `traction.soft`, so not on hard-pack).
+- **Lugging.** Tall gearing means that at a crawl the engine sits below its torque. From a standstill, 2H gives about half its pull (less for a peaky engine, more for a torquey one, by Nm per hp), so a steep climb taken slowly in 2H bogs down. 4L spins the engine 2.4× faster and pulls fully from walking pace. Carry speed at a hill in 2H, or crawl it in 4L.
+- **Low range.** 4L multiplies the pull by 1.6 and spins the engine 2.4× faster, so it cuts out at the redline speed ÷ 2.4. Shifting into 4L at speed over-revs the engine, which brakes the car down to the limiter. Lifting off in 4L brings engine braking, which grows with the block's torque, and down a hill the limiter holds the car: hill descent. On grippy ground the locked centre binds: in tight turns the fronts scrub wide and the car slows, more with Streets and not at all with Sand Paddles.
+
+A shift cuts the drive for 0.3 s (into 2H) or 0.5 s (into 4L). The grid, a restart and a new car all start in 2H. Mid-lap respawns keep the mode. The hint never reads the surface alone: in 2H it lights when the driven pair spins while slow, or when the car is slow facing up a climb; in 4L it lights when the car sits on the limiter on ground two tyres could hold. Rivals read the road about 30 m ahead, carry their speed into the soft stuff on 2H, shift once they've slowed into 4L's range, and shift back once firm road lies ahead.
+
+Measured on 600 m strips in the sim (stock Buggy, All-Terrains, full throttle from rest, km/h after 6–8 s, 2026-12-12):
+
+| | 2H | 4L | old all-wheel |
+|---|---|---|---|
+| Tarmac | **88** (0–60 in 0.72 s) | 48 (limiter) | 88 (0.69 s) |
+| Dirt | **80** | 48 | 80 |
+| Sand | 38 | **47** | 53 |
+| Mud | 25, still crawling up | **46** | 47 |
+| Mud, Mud-Terrains | **55** | 47 | |
+| Sand, Sand Paddles | **80** | 48 | |
+| Mud, Streets | stuck | **45** | |
+| 25° dirt from rest | rolls back (49 with a 50 km/h run-up) | **46** | 49 |
+| 10° / 18° sand from rest | stuck / rolls back | 37 / **31** | 31 / 23 |
+
+Launches stay close to the old all-wheel times: 0–60 in 0.65–0.77 s across the six cars, 0.03–0.15 s slower than before. The front-drive Hatch loses the most (0.77 s against 0.62 s), because weight comes off its driven wheels. A turbo charge is not traction-limited (it stays the burst it was tuned as): 0–120 in 1.32 s against 1.37 s before (charge lit at 1 s). On Red Mesa (sand 448–528 m, mud 529–565 m, the steepest climb 12%), three rivals that shift lapped in 27.9, 28.3 and 28.0 s, against 25.5, 25.2 and 28.6 s with the old physics: about 1.6 s slower on average, mostly in the wash, where 4L tops out below the old 53 km/h. Laps vary ±2 s from run to run as the rivals bump each other. The climb is gentle enough for 2H, so on this lap 4L pays off in the wash and the ford. A steeper map would make the hill call too. Tuning is live under **Drive modes** in the `?debug` panel.
+
+## Drift
+
+Folio's tyres (Rapier's ray-cast vehicle, unchanged) keep their full grip past the limit, so a slide never feeds itself. A locked rear wheel only brakes: 70 km/h drops to 27 in half a second, and the car turns no more than 9°. At full lock under power, the fronts run out of grip first and the car pushes wide. `src/data/drift.ts` adds three things, applied in `VehiclePhysics`:
+
+- **Breakaway.** Past 6° of slip, the rear tyres let go, down to 70% of their grip at 20°. Ordinary cornering never gets there, so grip driving is unchanged.
+- **Handbrake.** The brake held with the steering past half, above about 18 km/h, rolls the fronts and drags the rears lightly at half their grip. Below that speed, or braking straight, the brake is a brake.
+- **Self-steer.** In a slide the front wheels turn toward the way the car is going, as caster turns a real car's, and you can see them do it. This is what makes a slide catchable on keys. Without it every flick spun the car.
+
+On a rear-driven car in 2H (Buggy, Safari, Wedge, Trail), full throttle takes up to 25% more rear grip in a slide, so the throttle holds it and lifting tightens it. In 4L the throttle doesn't help and the limiter keeps the car slow: a flick barely turns it (10°). The front-drive Hatch and Ridge hold a slide on the steering instead.
+
+Measured on a flat pad (stock Buggy, All-Terrains, 2026-12-12): a 0.3 s flick at 65 km/h on dirt, then 30% steering on full throttle, gives β (the body's angle to its travel) of 44°. It stays over 20° for about a second and comes back by itself (lifting off: 38°, half as long). At full lock under power, cornering is the same as before: β −3°, 68 km/h on tarmac and 62 on dirt. Turning 162° from 65 km/h on dirt takes 2.3 s and 27 m of width on grip. A flick pivots the car in 4–6 m and drives out of it. Hold the handbrake at full lock and the car spins to a stop. Tuning is live under **Drift** in the `?debug` panel.
+
+## Car sounds
+
+Everything is synthesised as it runs (`src/audio/car.worklet.ts`, an AudioWorklet), voiced by `src/data/voices.ts` and fed once a frame by `src/audio/CarAudio.ts`.
+
+- **Engine: a deep, steady hum, kept far under everything else.**
+  - Two attempts at imitating an exhaust came out wrong. Sharp firing pulses with rasp were harsh. Engine orders with a lope and a burble sounded flatulent.
+  - What's left is the revs as a pitch, in the bass.
+  - Each family has a note at idle and climbs about an octave and a quarter to the redline: about 36→80 Hz for the Truck V8, up to 50→135 Hz for the rotary. Bigger blocks sit a little lower.
+  - Six soft harmonics sit under a low cutoff that opens a little with the throttle. A faint rumble runs underneath. Nothing changes from one firing to the next.
+  - Loudness follows throttle and revs smoothly. Wilder cams and bigger intakes add a little warmth.
+  - Every engine feeds one shared hall: a 2 s convolution reverb, kept between 90 and 900 Hz.
+- **Gears.** The tach runs through an automatic gearbox (`gearbox` in `src/data/drivetrain.ts`): five gears in 2H, three in 4L.
+  - Under full throttle it shifts up at about 0.88 of the redline; once the car stops gaining speed, it shifts up as soon as the next gear keeps the engine turning. It shifts down as you slow, and kicks down for a corner exit.
+  - The hum glides down through each upshift as the throttle dips for 0.16 s.
+  - It's for the tach and the sound only. The car's pull is one smooth curve over road speed, as tuned and raced.
+- **Whines.** Narrow bands of noise, not pure tones:
+  - 4L's straight-cut gears with road speed.
+  - The blower with the revs.
+  - A turbo's hiss with its boost; it sighs when you lift, unless it has the anti-lag.
+- **Driving.**
+  - On the grid the clutch is in, so holding W revs the engine without moving the car.
+  - In the air, the engine flares on the throttle (the tach shows it too).
+  - The tyres rumble on whatever is under them, with grit on gravel and snow.
+  - A long jump lands with a thump.
+  - The slide squeals softly on tarmac.
+- **Rivals** are heard from where they are: half volume at 14 m, panned to their side, and bent in pitch as they pass.
+- **Paddock.** The car idles on the deck. It blips when you fit an engine part or a turbo, or change cars.
+
+Checked by rendering each engine offline and through a scripted launch:
+- At full throttle the hum sits at −28 dB, 12 dB under the first engine. Cruising is −35 dB, idle −42 dB.
+- Its brightness centre is 45–150 Hz, with under 1% of the energy above 400 Hz.
+- It makes no clicks through shifts or lifts.
+- Each voice costs under 1% of the audio thread, and nothing at an engine level of 0. A voice fades out when the frames stop (a hidden tab).
+
+M mutes everything. **Sound** in `?debug` tunes these live:
+- **engine:** 1 is the default; 0 turns it off.
+- **reverb:** the hall's level.
+- The rivals' range, Doppler, the whines and the road.
+
+## Kill callouts
+
+When a car is wrecked, an announcer calls the essentials, since wrecks are few (`src/data/callouts.ts`, decided by `src/combat/Announcer.ts`):
+
+- **First blood.** The race's first wreck, whoever caused it. Everyone hears it.
+- **Double kill, triple kill.** Your wrecks within 12 s of each other.
+- **Killing spree.** Your third wreck without being wrecked yourself.
+
+Rivals' runs aren't called. A restart, or going back to the paddock, starts it all over.
+
+Each callout shows on the pod's message line for 2.6 s and plays a sound:
+
+- **A recording, if there is one.** Drop the clip in `src/audio/callouts/` as mp3, ogg, wav or m4a, named `first-blood`, `double-kill`, `triple-kill` or `killing-spree`. It plays on its own, as recorded, at about a blast's level. The folder is git-ignored, so the clips stay local.
+- **Otherwise, a synthesised stand-in.** One punch per hit, each a step higher, then a low chord ringing in the same hall as the engines, about 7 dB under a nearby blast. Then the browser's own voice speaks the line, deep and slow (macOS picks Daniel).
+
+M mutes all of it.
+
+## Asset pipeline
+
+The `art/` folder (Blender sources and references) is kept locally and isn't in the repo. The game only needs what it builds into `public/`.
+
+1. **Paper.** The RCNG board holds the references.
+   - Nano Banana 3, used image-to-image from the chosen concept, generates a consistent turnaround (side, front, rear, top) and a tyre lineup.
+   - Exports go to `art/<vehicle>/refs/`.
+   - Part lineups (engines, turbos, shocks) and the paddock tent concept are generated the same way, using the tyre lineup and the Safari concept as references. They go to `art/garage/refs/`.
+   - Each car's engine family has a hood-open view and an upgrade sheet (`art/engines/refs/`). Those are the design reference for the game meshes in `art/engines/build_engines.py`, which builds every part inside the car's bay and reports its clearance. The card thumbnails are renders of those meshes (`art/engines/render_thumbs.py`), so a card shows what gets bolted in. `art/garage/build_thumbs.sh` writes all the thumbnails to `public/ui/parts/`. (The first shared engines in `art/parts/` are retired.)
+2. **Blender** (via MCP for Blender).
+   - The turnaround goes on reference planes, scaled from the measured wheelbase so that 1 BU = 1 m.
+   - The models come from build scripts in `art/`. They are parametric and safe-mode compatible, so re-running one rebuilds the model.
+   - One palette material per model. Each car has its own 8×8 palette with the same cell order, so a livery is just a palette swap.
+   - The suspension rig is one shared script, `art/rig/build_rig.py`; set `CAR` to pick the car's hard points.
+3. **Export** to `art/export/`, then run `pnpm optimize` into `public/models/`.
+4. **Three.js** loads the GLBs. If one is missing, it uses a procedural stand-in, so physics work never waits on art.
+
+The binding rules are in [`docs/ASSET_CONTRACT.md`](docs/ASSET_CONTRACT.md): axes, origins, rest height, palette cell order, suspension-rig pivots and budgets.
+
+## Map engine
+
+Maps are data (`MapDef`). `World` builds the track spline and road, a heightfield terrain with a surface map, instanced scenery and the sky. `Race` runs gates, laps and sectors on top. Architecture, the folio-2025 comparison, measurements and the roadmap are in [`docs/MAP_ENGINE.md`](docs/MAP_ENGINE.md).
+
+## Layout
+
+```
+src/core       ticker (folio timing), inputs, emitter, maths
+src/physics    Rapier world + surfaces, VehiclePhysics (folio PhysicsVehicle port)
+src/vehicle    Player (input → controls), VehicleVisual (+ hood), SuspensionRig, PartsVisual (engine + turbo in the bay), Plumbing (headers, pipes, tips), fitCheck (dev), Livery (runtime repaint), asset loading, placeholders
+src/world      World (map engine entry), Tent (the paddock), noise, TestTrack (?map=proving)
+src/world/map  types (MapDef), Track, Terrain, Scenery
+src/world/maps index (the ?map= registry), redMesa — the first lap, mars — Mars Crater Run, moon — Moon Rift Run
+src/race       Race — gates, laps, sectors, best lap; Standings — every car's progress, the running order, time gaps; PaceNotes — the lap as rally calls
+src/render     Stage (WebGPU renderer, lights, shadows, sky), FollowCamera (isometric, chase, showroom, shake)
+src/combat     Combat (weapons, rounds, bombs, blasts, damage, wrecks), Combatant, ArmsVisual (the arsenal on a car), Rivals (AI cars), Fx (tracers, smoke, sparks, folio fireballs), Sfx (WebAudio), Announcer (kill callouts)
+src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the engine hum, whine and tyre synth, on the audio thread), hall (the reverb)
+src/ui/kit     the dash kit: tokens.css (grid, radii, type, depth), skins (per car, with its pod palette), Sheet (SVG at 1:1), Eye, Tach, Pixels, ModeSwitch, Cells, CountWindow, icons, housings
+src/ui/hud     Hud (assembly), signals (engine → HUD contract), Pod, Nav (pace-note route), Console, TrackMap, WorldLayer (tags, lock, marker), messages, layout (1–4 seats), KeyStrip, Gallery (?ui=kit)
+src/ui         Builder (paddock, in the car's skin), Debug
+src/data       vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), parts, arsenal, paint, build — the game's tuning lives here
+art/           refs, palette, Blender build scripts (cars, rig, tyres, engines, arsenal), raw exports, .blend
+```
+
+## Roadmap
+
+- **Credits and the shop.** Race results pay credits (lap time, best-lap beats, sector bests). Parts start locked at their shown price. Prizes unlock tiers.
+- **Multiplayer.** The fight is already per-car (`Combatant`): the player and the rivals use the same code, so a networked car is one more input source. Next: an authoritative host for hits and wrecks.
+- **The fight, deeper.** Pickups on the lap (ammo, a hull patch), a results screen with wrecks and laps, and rivals that pick their weapons by the lap's mix and use the racing line. Rams currently use a contact-force threshold (`RAM_FORCE` in `Combat.ts`) that still needs tuning on the lap.
+- **Add-ons.** Snorkel (deeper mud before stalling), skid plates, roof rack (mass and centre of mass), winch.
+- **Engine weight.** A big-block's mass is only a steering factor today. Moving the centre of mass needs per-part chassis mass.
+- **Parts you can hear.** Each engine already has a model and an idle shake, and the weapons have synthesised sounds. Next: a sound per family that changes with the block and cams (a rotary should sound nothing like the V8), plus pops and flames from the anti-lag tips.
+- **Engine launch runs.** Re-measure standing starts per family, and tune the block, cam and intake multipliers against them.
+- **More cars,** each one through the same Paper → NB3 → Blender → glTF loop. Safari 02 took one concept and four turnaround generations.
+- **Liveries.** Done as runtime palette repaints. Next: rim colour (the shared tyre material) and decals.
+- **Maps.** Blender- and Paper-authored tracks, a splat-texture terrain material, tyre trails, dust and splash, more biomes, ghosts (see `docs/MAP_ENGINE.md`).
+- **Lore.** Track and car cards on the Paper board, which becomes the in-game codex.

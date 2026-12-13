@@ -1,0 +1,43 @@
+# Third-party notices
+
+## folio-2025 — Bruno Simon (MIT)
+
+The vehicle physics, player-input mapping, ticker timing and math helpers in
+`src/core/`, `src/physics/` and `src/vehicle/` are adapted from
+<https://github.com/brunosimon/folio-2025> (files `Physics/PhysicsVehicle.js`,
+`Physics/Physics.js`, `Player.js`, `Ticker.js`, `World/VisualVehicle.js`,
+`utilities/maths.js`). They were ported to TypeScript, decoupled from the
+folio `Game` singleton, and extended with surface- and tire-aware grip.
+
+The combat blasts in `src/combat/` adapt folio's explosions and fireballs
+(`Explosions.js`, `World/Fireballs.js`): the impulse rule (out at half
+weight plus straight up, normalised, with a linear fall-off to the radius,
+scaled by the car's mass) and the fireball's swell, turn and noise-threshold
+burn with its hot-to-goo colour ramp. They are rewritten in TypeScript/TSL,
+using three's 3D noise in place of folio's noise texture.
+
+No folio art, models, sounds or textures are used.
+
+```
+MIT License
+
+Copyright (c) 2025 Bruno Simon
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

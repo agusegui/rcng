@@ -1,0 +1,526 @@
+/* The paddock builder, from the Paper board "Garage — Paddock · v3 · declutter".
+
+   The garage wears the car's race pod (--sk-*, set by Builder.applySkin from skins[car].pod):
+   its housing with a lit top edge, near-black wells, printed labels and one lamp colour.
+   The board is a 960 × 540 screen; Builder scales it up in quarter steps on bigger windows.
+
+   Rules from the declutter pass:
+   - Zones have one job: rail = where you are, cards = what you have, sheet = what it does.
+   - Silence is the default: no key hints, no captions, a part's line only when it's focused.
+   - Colour means one thing: lamp = the car's data, bone = the world, P1 red = yours, red = loss.
+   - Labels are printed (Archivo Narrow); anything measured or lit is emitted (Doto).
+   - Cells, not gradients: bars are 4 px cells on a 6 px pitch, all starting on one line. */
+
+.bd {
+    --sk-housing: #1f1f1f;
+    --sk-sheen: #ffffff33;
+    --sk-well: #0a0907;
+    --sk-lip: #ffffff12;
+    --sk-label: #8f8f88;
+    --sk-icon: #c9c9c2;
+    --sk-lamp: #ffc23d;
+    --sk-red: #e0241b;
+    --bone: #e9e4d4;
+    --print: 700 10px / 12px var(--font-label);
+    --print-tracking: 0.06em;
+
+    position: fixed;
+    top: 0;
+    left: 0;
+    box-sizing: border-box;
+    width: 100vw; /* Builder sets the size for its zoom */
+    height: 100vh;
+    padding: 16px;
+    display: flex;
+    gap: 16px;
+    pointer-events: none;
+    transition: opacity 260ms ease;
+}
+
+.bd.is-hidden {
+    opacity: 0;
+    visibility: hidden;
+}
+
+.bd.is-hidden * {
+    pointer-events: none !important;
+}
+
+/* A bare button, at no specificity so the parts below style it */
+:where(.bd) button {
+    margin: 0;
+    border: 0;
+    padding: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: inherit;
+    cursor: pointer;
+}
+
+/* A housing: the car's moulding, a lit top edge, depth on the wrapper */
+.bd-housing,
+.bd-card {
+    pointer-events: auto;
+    box-sizing: border-box;
+    border-radius: 16px;
+    background: var(--sk-housing);
+    box-shadow:
+        inset 0 1px 0 var(--sk-sheen),
+        var(--depth);
+}
+
+/* A well: the dark glass everything lit sits in */
+.bd-well {
+    border-radius: 6px;
+    background: var(--sk-well);
+    box-shadow: inset 0 -1px 0 var(--sk-lip);
+}
+
+/* ------------------------------------------------------------------ rail: where you are */
+
+.bd-rail {
+    flex: 0 0 128px;
+    align-self: flex-start;
+    max-height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 8px 8px;
+    overflow-y: auto;
+    scrollbar-width: none;
+}
+
+.bd-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.bd-row {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 4px;
+    font: var(--print);
+    letter-spacing: var(--print-tracking);
+    text-transform: uppercase;
+    color: var(--sk-label);
+}
+
+.bd-row.is-active {
+    background: color-mix(in srgb, var(--sk-lamp) 18%, var(--sk-well));
+    box-shadow: inset 0 -1px 0 var(--sk-lip);
+    color: var(--sk-lamp);
+}
+
+@media (hover: hover) {
+    .bd-row:not(.is-active):hover {
+        color: var(--sk-icon);
+    }
+}
+
+/* ------------------------------------------------------------------ middle: steps over the scene, cards at the foot */
+
+.bd-mid {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.bd-steps {
+    pointer-events: auto;
+    display: flex;
+    padding: 4px;
+    border-radius: 8px;
+    background: var(--sk-housing);
+    box-shadow:
+        inset 0 1px 0 var(--sk-sheen),
+        var(--depth-low);
+}
+
+.bd-steps-well {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 24px;
+    box-sizing: border-box;
+    padding: 2px;
+    border-radius: 4px;
+    background: var(--sk-well);
+}
+
+.bd-step {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 20px;
+    padding: 0 10px;
+    border-radius: 2px;
+    font: 900 11px / 12px var(--font-lcd);
+    text-transform: uppercase;
+    color: var(--sk-lamp);
+    opacity: 0.4;
+}
+
+.bd-step small {
+    font: 900 9px / 12px var(--font-lcd);
+    opacity: 0.5;
+}
+
+.bd-step.is-active {
+    opacity: 1;
+    background: color-mix(in srgb, var(--sk-lamp) 15%, transparent);
+}
+
+@media (hover: hover) {
+    .bd-step:not(.is-active):hover {
+        opacity: 0.7;
+    }
+}
+
+/* ------------------------------------------------------------------ cards: what you have */
+
+.bd-cards {
+    --fade-before: 0px;
+    --fade-after: 0px;
+    max-width: 100%;
+    display: flex;
+    align-items: flex-end;
+    justify-content: safe center;
+    gap: 8px;
+    /* room for the cards' shadows inside the scroller, which stays in its column */
+    padding: 16px 0 24px;
+    margin: -16px 0 -24px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    mask-image: linear-gradient(90deg, transparent, #000 var(--fade-before), #000 calc(100% - var(--fade-after)), transparent);
+}
+
+.bd-cards.is-more-before {
+    --fade-before: 32px;
+}
+
+.bd-cards.is-more-after {
+    --fade-after: 32px;
+}
+
+.bd-card {
+    flex: 0 0 124px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+    border-radius: 12px;
+    cursor: pointer;
+}
+
+/* Yours: the player's ring in place of the lit edge */
+.bd-card.is-fitted {
+    box-shadow:
+        inset 0 0 0 2px var(--p1),
+        var(--depth);
+}
+
+/* The custom paint card opens to two cards' width for its colour chips */
+.bd-card.is-custom.is-fitted {
+    flex-basis: 256px;
+}
+
+/* The lightbox: a renders' studio card behind the housing's lip */
+.bd-box {
+    position: relative;
+    flex-shrink: 0;
+    height: 64px;
+    border-radius: 6px;
+    background: #f4f1ea;
+    overflow: hidden;
+}
+
+.bd-box::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow:
+        inset 0 0 0 1px rgb(0 0 0 / 0.5),
+        inset 0 2px 6px rgb(0 0 0 / 0.35);
+    pointer-events: none;
+}
+
+.bd-box img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    padding: 2px;
+    object-fit: contain;
+    mix-blend-mode: multiply;
+    user-select: none;
+}
+
+.bd-box.is-cover img {
+    padding: 0;
+    object-fit: cover;
+    mix-blend-mode: normal;
+}
+
+.bd-box.is-paint {
+    display: grid;
+    grid-template-columns: 2fr 1fr 1fr;
+    gap: 4px;
+    padding: 4px;
+}
+
+.bd-box.is-paint i {
+    display: block;
+    border-radius: 3px;
+}
+
+.bd-card-name {
+    padding: 0 2px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font: var(--print);
+    letter-spacing: var(--print-tracking);
+    text-transform: uppercase;
+    color: var(--sk-icon);
+}
+
+/* A part's line: only on the focused card (the fitted one, or the one under the pointer) */
+.bd-tagline {
+    display: none;
+    margin: 0;
+    padding: 0 2px;
+    font: 500 10px / 13px var(--font-label);
+    color: var(--sk-label);
+}
+
+.bd-card.is-fitted .bd-tagline {
+    display: block;
+}
+
+@media (hover: hover) {
+    .bd-card:hover .bd-tagline {
+        display: block;
+    }
+}
+
+/* The readout: fit on the left (lamp), price on the right (print), or FITTED lit */
+.bd-readout {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 4px;
+    background: var(--sk-well);
+    box-shadow: inset 0 -1px 0 var(--sk-lip);
+}
+
+.bd-readout b {
+    font: 900 11px / 12px var(--font-lcd);
+    color: var(--sk-lamp);
+}
+
+.bd-readout span {
+    font: 900 9px / 12px var(--font-lcd);
+    text-transform: uppercase;
+    color: var(--sk-label);
+}
+
+.bd-readout .is-lit {
+    color: var(--sk-lamp);
+}
+
+.bd-chips {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 0 2px;
+}
+
+.bd-chip-row {
+    display: grid;
+    grid-template-columns: 40px repeat(9, 12px);
+    gap: 4px;
+    align-items: center;
+}
+
+.bd-chip-row span {
+    font: var(--print);
+    letter-spacing: var(--print-tracking);
+    text-transform: uppercase;
+    color: var(--sk-label);
+}
+
+.bd-chip-row i {
+    display: block;
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.25);
+    cursor: pointer;
+}
+
+.bd-chip-row i.is-on {
+    outline: 2px solid var(--sk-icon);
+    outline-offset: 1px;
+}
+
+/* ------------------------------------------------------------------ sheet: what it does */
+
+.bd-side {
+    flex: 0 0 200px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.bd-sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+}
+
+.bd-track {
+    padding: 0 2px;
+    font: var(--print);
+    letter-spacing: var(--print-tracking);
+    text-transform: uppercase;
+    color: var(--sk-label);
+}
+
+.bd-fit {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 8px 8px;
+}
+
+.bd-fit-head {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+}
+
+.bd-fit-total {
+    font: 900 30px / 26px var(--font-lcd);
+    color: var(--sk-lamp);
+}
+
+.bd-fit-head small {
+    padding-bottom: 2px;
+    font: 900 7px / 8px var(--font-lcd);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--bone);
+    opacity: 0.5;
+}
+
+.bd-stats {
+    padding: 8px;
+}
+
+.bd-lines {
+    display: flex;
+    flex-direction: column;
+}
+
+/* A line: a 64 px label, then cells from one shared edge, then (terrain) the delta */
+.bd-line {
+    display: flex;
+    align-items: center;
+    height: 10px;
+}
+
+.bd-line span {
+    flex: 0 0 64px;
+    overflow: hidden;
+    white-space: nowrap;
+    font: 900 7px / 10px var(--font-lcd);
+    text-transform: uppercase;
+    color: color-mix(in srgb, var(--bone) 50%, transparent);
+}
+
+.bd-line b {
+    flex: 1;
+    text-align: right;
+    font: 900 9px / 10px var(--font-lcd);
+    color: var(--sk-lamp);
+}
+
+/* Cells: 4 lit, 2 dark, on a 6 px pitch. The stat bar holds 16, the terrain share 10. */
+.bd-cells {
+    --cell: var(--sk-lamp);
+    position: relative;
+    flex-shrink: 0;
+    width: 94px;
+    height: 5px;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--cell) 12%, transparent) 4px, transparent 4px) 0 0 / 6px 100% repeat-x;
+}
+
+.bd-cells.is-share {
+    --cell: color-mix(in srgb, var(--bone) 55%, transparent);
+    width: 58px;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--bone) 10%, transparent) 4px, transparent 4px) 0 0 / 6px 100% repeat-x;
+}
+
+.bd-cells em {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 100%;
+    background: linear-gradient(90deg, var(--cell) 4px, transparent 4px) 0 0 / 6px 100% repeat-x;
+}
+
+.bd-cells em.bd-gain {
+    --cell: #ffffff;
+}
+
+.bd-cells em.bd-loss {
+    --cell: var(--sk-red);
+}
+
+.bd .is-down {
+    color: var(--sk-red);
+}
+
+/* ------------------------------------------------------------------ the go key */
+
+.bd-go-housing {
+    display: flex;
+    padding: 8px;
+}
+
+.bd-go {
+    flex: 1;
+    height: 40px;
+    padding: 4px;
+    box-sizing: border-box;
+    border-radius: 8px;
+    background: var(--sk-well);
+    font: 900 30px / 32px var(--font-lcd);
+    text-align: center;
+    text-transform: uppercase;
+    color: var(--sk-lamp);
+}
+
+@media (hover: hover) {
+    .bd-go:hover {
+        text-shadow: 0 0 8px color-mix(in srgb, var(--sk-lamp) 60%, transparent);
+    }
+}
+
+.bd-go:active {
+    transform: translateY(1px);
+}

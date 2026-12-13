@@ -1,0 +1,216 @@
+.race {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    font-family: var(--font);
+    color: var(--ink);
+}
+
+.race-top {
+    position: absolute;
+    top: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+}
+
+.race-timer {
+    font-size: 54px;
+    line-height: 1;
+    font-weight: 900;
+    font-stretch: 62%;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+    padding: 6px 16px 4px;
+    background: var(--paper);
+}
+
+.race-meta {
+    display: flex;
+    gap: 2px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    font-variant-numeric: tabular-nums;
+}
+
+.race-meta span {
+    padding: 4px 8px;
+    background: var(--paper);
+}
+
+.race-meta .race-lap {
+    background: var(--signal);
+    color: var(--paper);
+}
+
+.race-sectors {
+    display: flex;
+    gap: 2px;
+}
+
+.race-sector {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    min-width: 78px;
+    padding: 4px 8px;
+    background: rgb(255 255 255 / 0.7);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+.race-sector span {
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+}
+
+.race-sector b {
+    font-weight: 800;
+}
+
+.race-sector.is-set {
+    background: var(--paper);
+}
+
+.race-sector.is-faster {
+    background: #19a34a;
+    color: var(--paper);
+}
+
+.race-sector.is-slower {
+    background: #f2b21b;
+}
+
+.race-sector.is-faster span,
+.race-sector.is-slower span {
+    color: inherit;
+}
+
+.race-lights {
+    display: flex;
+    gap: 10px;
+    padding: 10px 14px;
+    background: #141414;
+    opacity: 0;
+    transform: translateY(-8px);
+    transition:
+        opacity 160ms ease,
+        transform 160ms ease;
+}
+
+.race.has-lights .race-lights {
+    opacity: 1;
+    transform: none;
+}
+
+.race-lights i {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: #3a3a3d;
+}
+
+.race-lights i.is-red {
+    background: #ff2a1a;
+    box-shadow: 0 0 18px #ff2a1a;
+}
+
+.race-lights i.is-green {
+    background: #33e06a;
+    box-shadow: 0 0 18px #33e06a;
+}
+
+.race-banner {
+    position: absolute;
+    top: 38%;
+    left: 50%;
+    transform: translate(-50%, -50%) scale(0.92);
+    padding: 8px 26px 6px;
+    font-size: 72px;
+    line-height: 1;
+    font-weight: 900;
+    font-stretch: 62%;
+    letter-spacing: 0.02em;
+    opacity: 0;
+    transition:
+        opacity 180ms ease,
+        transform 180ms ease;
+}
+
+.race-banner.is-visible {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+}
+
+.race-banner.is-go {
+    background: #33e06a;
+}
+
+.race-banner.is-warn {
+    background: var(--signal);
+    color: var(--paper);
+}
+
+.race-banner.is-best {
+    background: var(--ink);
+    color: #f2b21b;
+}
+
+.race.is-wrong-way .race-timer {
+    color: var(--signal);
+}
+
+.race-side {
+    position: absolute;
+    right: 32px;
+    top: 50%;
+    transform: translateY(-38%);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+}
+
+.race-map {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--signal);
+}
+
+.race-minimap {
+    width: 220px;
+    height: 220px;
+    border-radius: 50%;
+    background: rgb(255 255 255 / 0.32);
+    backdrop-filter: blur(4px);
+}
+
+.race-hint {
+    margin-top: 4px;
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    padding: 6px 12px;
+    background: rgb(255 255 255 / 0.85);
+    white-space: nowrap;
+}
+
+.race-hint:empty {
+    display: none;
+}
+
+/* The race HUD belongs to driving; the paddock shows the builder instead */
+.race {
+    transition: opacity 240ms ease;
+}
+
+.is-garage .race {
+    opacity: 0;
+    visibility: hidden;
+}
