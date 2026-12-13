@@ -68,29 +68,31 @@ pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 
 ## Controls
 
-| | Keyboard | Gamepad |
+| | Keyboard | Pad: PlayStation (Xbox) |
 |---|---|---|
-| Drive / reverse | W S / ↑ ↓ | D-pad, triggers |
-| Rev on the grid (clutch in until the lights go green) | W | right trigger |
-| Steer | A D / ← → | left stick |
-| Turbo charge (3 a lap, refilled at the line) | Shift | B |
-| Brake | B / Ctrl | X |
-| Slide (handbrake) | brake while steering | X while steering |
+| Drive / reverse | W S / ↑ ↓ | R2 / L2, analog (RT / LT); d-pad ↑ ↓ |
+| Rev on the grid (clutch in until the lights go green) | W | R2 (RT) |
+| Steer | A D / ← → | left stick, on a curve (`data/pad.ts`); d-pad ← → |
+| Turbo charge (3 a lap, refilled at the line) | Shift | ○ (B) |
+| Brake | B / Ctrl | □ (X) |
+| Slide (handbrake) | brake while steering | □ (X) while steering |
 | Drive mode: 2H ↔ 4L | X | R3 (click the right stick) |
-| Jump (all hydraulics) | Space; also flips the car back over | Y |
+| Jump (all hydraulics) | Space; also flips the car back over | △ (Y) |
 | Single-corner hydraulics | 1 2 3 4 | |
 | Next / previous tyre | T or ] / [ | |
-| Fire the gun (hold) | F or J | A |
-| Fire rockets (hold: tube after tube) | E or K | RB |
-| Drop a bomb | Q or L | LB |
+| Fire the gun (hold) | F or J | ✕ (A) |
+| Fire rockets (hold: tube after tube) | E or K | R1 (RB) |
+| Drop a bomb | Q or L | L1 (LB) |
 | Mute | M | |
 | Next car | V, or ‹ › in the paddock header | |
-| Respawn (at the last checkpoint on a lap; in the tent, back on the deck) | R | Select |
-| Start the lights / restart from the grid | Enter (or throttle at the grid) | Start |
-| Paddock ↔ race | G; Enter or the Race button leaves the tent | |
-| In the paddock: fit the previous / next part, previous / next category | ← → / ↑ ↓ (or A D / W S) | D-pad |
-| Road camera: isometric (default) / chase | C (remembered) | |
-| Orbit / zoom camera | drag / wheel | |
+| Respawn (at the last checkpoint on a lap; in the tent, back on the deck) | R | Create (View) |
+| Start the lights / restart from the grid | Enter (or throttle at the grid) | Options (Menu) |
+| Paddock ↔ race | G; Enter or the Race button leaves the tent | touchpad click (none on Xbox); ✕ (A) or Options leaves the tent |
+| In the paddock: fit the previous / next part, previous / next category | ← → / ↑ ↓ (or A D / W S) | left stick (repeats while held) or d-pad |
+| Road camera: isometric (default) / chase | C (remembered) | L3 (click the left stick) |
+| Orbit / zoom camera | drag / wheel | right stick (eases back when let go) |
+
+**Pads.** Any pad the browser maps to the standard layout works: the DualSense, the DualShock 4, Xbox pads and most Bluetooth pads, in Chrome, Edge or Safari. Pair it with the Mac first; the browser shows it to the game at the first button press. Firefox leaves some pads unmapped, and the pod then says `PAD: TRY CHROME`. The pad touched last drives, and the key strip on the grid draws its buttons: the PlayStation's symbols on a Sony pad, Xbox letters on any other. Rumble (Chrome, Edge, Safari) follows the camera's shake (shots, rockets, blasts, rams), plus hits taken, landings and the 2H / 4L clunk. It only runs while the pad is driving. A pad press can't start the browser's audio, so a pad-only player sees `CLICK FOR SOUND` until they click once. Tuning (deadzone, steering curve, look speed, rumble) is in `src/data/pad.ts` and live under **Pad** in `?debug`.
 
 **The road camera is isometric**, in the spirit of the top-down arcade racers. It looks along a fixed compass diagonal, 45° round from straight behind the start, so the opening run goes diagonally up the screen. It sits about 39° down, about 54 m out, with a 22° lens, so it reads nearly flat. The track scrolls under the car and the camera never turns. It leans toward where the car is going and pulls back a little at speed. Drag to look around (it eases back); the wheel zooms. Fog starts further out and the shadow area grows to match (`Stage.setViewDistance`), and weapon sounds are heard from the point the camera looks at, not from the camera. C switches to the old chase camera and remembers the choice (`rcng.view`). The numbers are `ISO` in `src/main.ts`.
 
@@ -293,7 +295,7 @@ Maps are data (`MapDef`). `World` builds the track spline and road, a heightfiel
 ## Layout
 
 ```
-src/core       ticker (folio timing), inputs, emitter, maths
+src/core       ticker (folio timing), inputs (keys + pads), rumble, emitter, maths
 src/physics    Rapier world + surfaces, VehiclePhysics (folio PhysicsVehicle port)
 src/vehicle    Player (input → controls), VehicleVisual (+ hood), SuspensionRig, PartsVisual (engine + turbo in the bay), Plumbing (headers, pipes, tips), fitCheck (dev), Livery (runtime repaint), asset loading, placeholders
 src/world      World (map engine entry), Tent (the paddock), noise, TestTrack (?map=proving)
@@ -306,7 +308,7 @@ src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the en
 src/ui/kit     the dash kit: tokens.css (grid, radii, type, depth), skins (per car, with its pod palette), Sheet (SVG at 1:1), Eye, Tach, Pixels, ModeSwitch, Cells, CountWindow, icons, housings
 src/ui/hud     Hud (assembly), signals (engine → HUD contract), Pod, Nav (pace-note route), Console, TrackMap, WorldLayer (tags, lock, marker), messages, layout (1–4 seats), KeyStrip, Gallery (?ui=kit)
 src/ui         Builder (paddock, in the car's skin), Debug
-src/data       vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), parts, arsenal, paint, build — the game's tuning lives here
+src/data       vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), pad (sticks, rumble), parts, arsenal, paint, build — the game's tuning lives here
 art/           refs, palette, Blender build scripts (cars, rig, tyres, engines, arsenal), raw exports, .blend
 ```
 

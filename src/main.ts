@@ -7,6 +7,7 @@ import { Combatant } from './combat/Combatant'
 import { pickRivals, Rivals } from './combat/Rivals'
 import { Inputs } from './core/Inputs'
 import { damp } from './core/maths'
+import { Rumble } from './core/Rumble'
 import { Phase, Ticker } from './core/Ticker'
 import { buildLoadout, buildPaint, loadBuild, saveBuild, type Build, type Terrain, type TrackMix } from './data/build'
 import { armors } from './data/arsenal'
@@ -150,6 +151,28 @@ async function start() {
         hud.callout(callouts[id].text, id === 'firstBlood' ? null : by)
     })
 
+    // ------------------------------------------------------------------ pad
+    // Rumble follows the player's view shaking (shots, rockets, blasts, rams), hits taken,
+    // landings and the transfer case's clunk. The message line says when a pad comes and goes. It
+    // also says when the game is silent: a pad press can't start the browser's audio, only a
+    // click or a key can.
+    const rumble = new Rumble(inputs)
+    combat.events.on('jolt', (amount) => rumble.jolt(amount))
+    combat.events.on('hit', (target, _by, amount) => {
+        // A round (3.5) is a tap and a rocket (16) a punch. Sprayed at 15 a second, it's a steady buzz, not a roar.
+        if (target === me) rumble.add(Math.min(0.5, amount / 40), Math.min(0.5, 0.06 + amount / 25))
+    })
+    window.addEventListener('gamepadconnected', ({ gamepad }) => {
+        if (gamepad.mapping !== 'standard') return hud.notice('PAD: TRY CHROME', 4)
+        const silent = !combat.sfx.muted && combat.sfx.bus?.context.state !== 'running'
+        hud.notice(silent ? 'CLICK FOR SOUND' : 'CONTROLLER ON', silent ? 4 : 2.4)
+    })
+    window.addEventListener('gamepaddisconnected', ({ gamepad }) => {
+        if (gamepad.mapping === 'standard') hud.notice('CONTROLLER OFF')
+    })
+    /** Seconds with no wheel on the ground: a jump's landing is felt by how long it flew. */
+    let airborne = 0
+
     /**
      * Turbo charges: a whoosh when one lights, the HUD's lamps flash red on an empty tank; where
      * there's no lap they trickle back. Drive-mode shifts: the transfer case's clunk (the HUD's
@@ -162,7 +185,10 @@ async function start() {
             if (lit) combat.sfx.turbo()
             else combat.sfx.dry()
         }
-        vehicle.onShift = (driveMode) => combat.sfx.shift(driveMode === 'low')
+        vehicle.onShift = (driveMode) => {
+            combat.sfx.shift(driveMode === 'low')
+            rumble.add(0.15, 0.1)
+        }
     }
     wireCharges()
     const rivals = params.get('rivals') === '0' ? null : new Rivals(physics, stage.scene, combat, world?.track ?? null)
@@ -514,7 +540,7 @@ async function start() {
             if (name === 'right') builder.stepCard(1)
             if (name === 'forward') builder.stepCategory(-1)
             if (name === 'backward') builder.stepCategory(1)
-            if (name === 'restart' || name === 'garage') enterDrive()
+            if (name === 'restart' || name === 'garage' || name === 'accept') enterDrive()
             return
         }
 
@@ -530,6 +556,13 @@ async function start() {
             else restart()
         }
         if (name === 'forward' && race?.state === 'grid') race.arm()
+    })
+
+    // The pad's left stick steps the paddock's menus as the arrows do (it repeats while held)
+    inputs.events.on('nav', (direction) => {
+        if (mode !== 'garage') return
+        if (direction === 'left' || direction === 'right') builder.stepCard(direction === 'left' ? -1 : 1)
+        else builder.stepCategory(direction === 'up' ? -1 : 1)
     })
 
     // Held on the grid until the lights go green (brake on, clutch in: steering and revs free), and
@@ -560,7 +593,10 @@ async function start() {
     }
     const travel = new THREE.Vector3()
 
-    ticker.on(Phase.inputs, () => inputs.update())
+    ticker.on(Phase.inputs, () => {
+        inputs.update()
+        rumble.update(ticker.delta)
+    })
     /** Lights green and out of the tent: the weapons are live. */
     const fighting = () => mode === 'drive' && !race?.holding
     ticker.on(Phase.player, () => {
@@ -580,6 +616,12 @@ async function start() {
         vehicle.updatePostPhysics(ticker)
         travel.copy(vehicle.velocity).divideScalar(Math.max(ticker.delta, 1e-4))
         if (vehicle.position.y < (world?.def.floor ?? -20)) respawn()
+        if (vehicle.wheelsInContact === 0) airborne += ticker.delta
+        else {
+            const landing = mode === 'drive' && airborne > 0.35 ? Math.min(1, airborne - 0.25) : 0
+            if (landing) rumble.add(0.2 + 0.5 * landing, 0.1 + 0.3 * landing)
+            airborne = 0
+        }
         if (mode === 'drive') race?.update(ticker.delta, vehicle.position, travel)
         rivals?.updatePost(ticker)
         if (mode === 'drive' && world && race && standings) {
@@ -606,6 +648,7 @@ async function start() {
     })
     ticker.on(Phase.camera, () => {
         stage.updateFraming(ticker.delta)
+        camera.look(inputs.look.x, inputs.look.y, ticker.delta)
         camera.update(cameraTarget(ticker.delta), ticker.delta, travel)
         stage.followShadow(mode === 'drive' ? camera.focusPoint : vehicle.position)
     })
@@ -622,7 +665,7 @@ async function start() {
         Object.assign(window, {
             rcng: {
                 stage, physics, vehicle, visual, player, ticker, world, race, camera, builder, livery, tent: paddock,
-                combat, rivals, me, arms, hud, standings, carAudio, announcer,
+                combat, rivals, me, arms, hud, standings, carAudio, announcer, inputs, rumble,
                 selectCar, setBuild, enterGarage, enterDrive, showBay, fitCheck,
                 get build() { return build },
                 get mode() { return mode },

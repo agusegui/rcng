@@ -1,6 +1,7 @@
 import { Pane } from 'tweakpane'
 import { drift } from '../data/drift'
 import { driveModes, lug, traction } from '../data/drivetrain'
+import { pad } from '../data/pad'
 import { surfaceIds } from '../data/surfaces'
 import { mix } from '../data/voices'
 import type { VehiclePhysics } from '../physics/VehiclePhysics'
@@ -55,6 +56,12 @@ export function createDebugPanel(vehicle: VehiclePhysics): Pane | null {
     sound.addBinding(mix, 'gear', { label: '4L whine', min: 0, max: 0.2, step: 0.005 })
     sound.addBinding(mix, 'blower', { min: 0, max: 0.2, step: 0.002 })
     sound.addBinding(mix, 'whistle', { min: 0, max: 0.2, step: 0.002 })
+
+    const controller = pane.addFolder({ title: 'Pad', expanded: false })
+    controller.addBinding(pad.steer, 'deadzone', { label: 'steer deadzone', min: 0, max: 0.4, step: 0.01 })
+    controller.addBinding(pad.steer, 'curve', { label: 'steer curve', min: 1, max: 3, step: 0.05 })
+    controller.addBinding(pad.look, 'yaw', { label: 'look speed', min: 0.5, max: 6, step: 0.1 })
+    controller.addBinding(pad.rumble, 'scale', { label: 'rumble', min: 0, max: 2, step: 0.05 })
 
     const wheels = pane.addFolder({ title: 'Wheels', expanded: false })
     const apply = () => vehicle.applyWheelSettings()

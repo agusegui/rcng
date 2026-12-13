@@ -7,12 +7,13 @@
 // digits, and events go to the message line (see Hud).
 
 import type { Combatant } from '../../combat/Combatant'
+import type { Device } from '../../core/Inputs'
 import type { DriveMode } from '../../data/drivetrain'
 import type { VehicleId } from '../../data/vehicles'
 import type { VehiclePhysics } from '../../physics/VehiclePhysics'
 import type { CountState } from '../kit/CountWindow'
 
-export type Device = 'keys' | 'pad'
+export type { Device }
 
 export interface ArmSignal {
     count: number

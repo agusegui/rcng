@@ -4,10 +4,11 @@
 //   like the isometric arcade racers. The track scrolls under the car and the camera never
 //   turns; it leans toward where the car is going and pulls back a little at speed.
 // - `chase`: lazily swings the azimuth behind the direction of travel.
-// Dragging pauses either for a moment; then it eases back.
+// Dragging, or the pad's right stick, pauses either for a moment; then it eases back.
 
 import * as THREE from 'three/webgpu'
 import { clamp, damp } from '../core/maths'
+import { pad as padTuning } from '../data/pad'
 
 /** The isometric view: compass direction (rad, as `theta`), polar angle, distance (m), lens (°). */
 export interface IsoView {
@@ -90,6 +91,18 @@ export class FollowCamera {
             },
             { passive: false },
         )
+    }
+
+    /**
+     * The pad's right stick (x, y -1..1, past its deadzone): orbit while it's held, as a drag
+     * does. Once it's let go, the view eases back after `look.hold` seconds.
+     */
+    look(x: number, y: number, dt: number): void {
+        if (!x && !y) return
+        this.manualUntil = Math.max(this.manualUntil, this.clock + padTuning.look.hold)
+        this.glide = null
+        this.theta -= x * padTuning.look.yaw * dt
+        this.phi = clamp(this.phi - y * padTuning.look.pitch * dt, 0.12, Math.PI * 0.46)
     }
 
     /** Rattle the view: `amount` 0..1 adds to the shake (squared, so small knocks stay small). */

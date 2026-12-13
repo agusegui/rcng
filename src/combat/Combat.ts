@@ -35,6 +35,8 @@ export type CombatEvents = {
     hit: [target: Combatant, by: Combatant | null, amount: number]
     wreck: [victim: Combatant, by: Combatant | null]
     respawn: [combatant: Combatant]
+    /** The player's view shook by `amount` (0..1): main.ts rumbles the pad with it. */
+    jolt: [amount: number]
 }
 
 interface Bullet extends Tracer {
@@ -356,7 +358,7 @@ export class Combat {
         this.fx.whiff(position, linvel.multiplyScalar(0.8))
         if (c.arms?.ejectWorld(position, offset)) this.fx.casing(position, offset.multiplyScalar(2.2).add(linvel))
         this.sfx.shot(spec.id, this.near(position))
-        if (c.isPlayer) this.camera.shake(0.035)
+        if (c.isPlayer) this.jolt(0.035)
     }
 
     private flyBullets(dts: number): void {
@@ -461,7 +463,7 @@ export class Combat {
         })
         for (let i = 0; i < 5; i++) this.fx.exhaust(position, local.copy(forward).multiplyScalar(-3 - Math.random() * 3).add(linvel), true)
         this.sfx.rocket(this.near(position))
-        if (c.isPlayer) this.camera.shake(0.12)
+        if (c.isPlayer) this.jolt(0.12)
     }
 
     private flyRockets(dts: number): void {
@@ -710,7 +712,7 @@ export class Combat {
         this.fx.explosion(at, blast.size, ground ? at.y + 0.5 - ground.timeOfImpact : at.y - 0.6)
         this.sfx.boom(blast.size, this.near(at))
         const player = this.player
-        if (player?.vehicle) this.camera.shake(clamp(1.15 - player.position.distanceTo(at) / 28, 0, 1) * clamp(blast.size / 1.6, 0.35, 1))
+        if (player?.vehicle) this.jolt(clamp(1.15 - player.position.distanceTo(at) / 28, 0, 1) * clamp(blast.size / 1.6, 0.35, 1))
 
         for (const c of this.combatants) {
             if (!c.vehicle) continue
@@ -735,6 +737,13 @@ export class Combat {
             if (bomb.done || bomb.mesh.position.distanceToSquared(at) > radius) continue
             this.timers.push({ at: this.clock + 0.08 + Math.random() * 0.12, run: () => this.detonate(bomb) })
         }
+    }
+
+    /** The player's view shakes, and the pad with it (`jolt`). */
+    private jolt(amount: number): void {
+        if (amount <= 0) return
+        this.camera.shake(amount)
+        this.events.emit('jolt', amount)
     }
 
     /** Hull damage, after armour. Shielded cars and wrecks take none. */
@@ -794,7 +803,7 @@ export class Combat {
         this.hurt(rammer, base * 0.35, rammed)
         this.sfx.clank(this.near(rammed.position))
         this.fx.impact(position.copy(rammed.position).add(rammer.position).multiplyScalar(0.5).addScaledVector(UP, 0.3), local, true)
-        if (rammed.isPlayer || rammer.isPlayer) this.camera.shake(0.25)
+        if (rammed.isPlayer || rammer.isPlayer) this.jolt(0.25)
     }
 
     /**

@@ -1,7 +1,16 @@
-// The controls, on a plate along the bottom edge: shown on the grid (and for a moment on the
-// proving grid), gone once the lights go green. Key caps in the device's own shapes.
+// The controls, on a plate along the bottom edge. Shown on the grid (and for a moment on the
+// proving grid), gone once the lights go green. The caps take the device's own shapes: key caps,
+// Xbox letters, or the PlayStation's four symbols drawn on round caps.
 
 import type { Device } from './signals'
+
+/** The PlayStation face buttons, drawn 8 × 8 in the cap's ink. */
+const shapes: Record<string, [label: string, svg: string]> = {
+    '✕': ['Cross', '<path d="M1.5 1.5L6.5 6.5M6.5 1.5L1.5 6.5"/>'],
+    '○': ['Circle', '<circle cx="4" cy="4" r="2.9"/>'],
+    '□': ['Square', '<rect x="1.25" y="1.25" width="5.5" height="5.5"/>'],
+    '△': ['Triangle', '<path d="M4 1.1L7 6.4H1Z"/>'],
+}
 
 const strips: Record<Device, [string[], string][]> = {
     keys: [
@@ -15,14 +24,26 @@ const strips: Record<Device, [string[], string][]> = {
         [['G'], 'Garage'],
         [['↵'], 'Start'],
     ],
-    pad: [
+    xbox: [
         [['RT'], 'Drive'],
         [['B'], 'Boost'],
         [['X'], 'Brake'],
         [['R3'], '2H / 4L'],
         [['A', 'RB', 'LB'], 'Arms'],
-        [['SEL'], 'Reset'],
-        [['STA'], 'Start'],
+        [['VIEW'], 'Reset'],
+        [['L3'], 'View'],
+        [['MENU'], 'Start'],
+    ],
+    playstation: [
+        [['R2'], 'Drive'],
+        [['○'], 'Boost'],
+        [['□'], 'Brake'],
+        [['R3'], '2H / 4L'],
+        [['✕', 'R1', 'L1'], 'Arms'],
+        [['CREATE'], 'Reset'],
+        [['L3'], 'View'],
+        [['PAD'], 'Garage'],
+        [['OPTIONS'], 'Start'],
     ],
 }
 
@@ -39,12 +60,18 @@ export class KeyStrip {
     setDevice(device: Device): void {
         if (device === this.device) return
         this.device = device
-        this.el.innerHTML = strips[device]
-            .map(([caps, name]) => `<span class="keystrip-item">${caps.map((cap) => `<kbd class="cap${cap.length > 1 && device === 'pad' ? ' is-wide' : ''}">${cap}</kbd>`).join('')}<em>${name}</em></span>`)
-            .join('')
+        this.el.innerHTML = strips[device].map(([caps, name]) => `<span class="keystrip-item">${caps.map((cap) => this.cap(cap, device)).join('')}<em>${name}</em></span>`).join('')
     }
 
     setVisible(visible: boolean): void {
         this.el.classList.toggle('is-on', visible)
+    }
+
+    /** Pad buttons are round: a pill for a name, a circle for a face button. */
+    private cap(cap: string, device: Device): string {
+        const shape = device === 'playstation' ? shapes[cap] : undefined
+        if (shape) return `<kbd class="cap is-face" aria-label="${shape[0]}"><svg viewBox="0 0 8 8" width="8" height="8" aria-hidden="true">${shape[1]}</svg></kbd>`
+        const round = device === 'keys' ? '' : cap.length > 1 ? ' is-wide' : ' is-face'
+        return `<kbd class="cap${round}">${cap}</kbd>`
     }
 }

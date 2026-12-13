@@ -123,6 +123,11 @@ export class Hud {
         for (const d of this.drivers) if (!by || d.seat.combatant === by) d.messages.push(text, 'go', 2.6, this.time)
     }
 
+    /** A plain line on every seat's message line, e.g. a pad coming and going. */
+    notice(text: string, seconds = 2.4): void {
+        for (const d of this.drivers) d.messages.push(text, 'info', seconds, this.time)
+    }
+
     /** A turbo press with the tank empty: the lamps flash red. */
     flashCharge(kind: 'lit' | 'empty' | 'refill', seat = 0): void {
         if (kind === 'empty') this.drivers[seat]?.pod.alarm(this.time)
