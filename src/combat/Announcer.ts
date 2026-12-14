@@ -1,4 +1,4 @@
-// Kill callouts (data/callouts.ts): first blood for the race's first wreck, heard by everyone,
+// Kill callouts (data/callouts.ts): first blood for the race's first wreck, shown to everyone,
 // then the players' own runs: a double or triple kill (wrecks close together) and a killing spree
 // (three wrecks without being wrecked). Rivals' runs aren't called.
 

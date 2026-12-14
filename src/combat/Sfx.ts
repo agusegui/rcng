@@ -1,16 +1,18 @@
 // The fight's sounds, synthesised with WebAudio (no files): filtered noise bursts for the guns,
 // a hiss for rockets, a low thump and rumble for blasts. Quiet by default; M mutes (remembered).
 // Audio starts on the first key or click (browsers keep it locked until then). The cars' own
-// voices (engines, whines, tyres) run on the same master: audio/CarAudio.ts. Kill callouts
-// (data/callouts.ts) play their recording, or else a stinger in a hall and a spoken line.
+// voices (engines, whines, tyres) run on the same master: audio/CarAudio.ts. Voice reactions to
+// the fight (data/reactions.ts) play clips from the voice pack.
 
-import { hall } from '../audio/hall'
-import { callouts, calloutVoice, type CalloutId } from '../data/callouts'
+import { VoiceSpace } from '../audio/VoiceSpace'
+import { moments, voice, type MomentId } from '../data/reactions'
 import type { SurfaceId } from '../data/surfaces'
 
 const MUTE_KEY = 'rcng.mute'
-/** Callout recordings in audio/callouts/, found at build time (and as they're added, in dev). */
-const recordingUrls = import.meta.glob<string>('../audio/callouts/*.{mp3,ogg,wav,m4a}', { query: '?url', import: 'default', eager: true })
+/** Voice clips, audio/voice/<pack>/<moment>/*: found at build time (and as they're added, in dev). */
+const clipUrls = import.meta.glob<string>('../audio/voice/*/*/*.{mp3,ogg,wav,m4a}', { query: '?url', import: 'default', eager: true })
+/** The voice pack: ?voices=safe, else the default (data/reactions.ts). */
+const PACK = new URLSearchParams(location.search).get('voices') ?? voice.pack
 
 export class Sfx {
     private context: AudioContext | null = null
@@ -19,10 +21,13 @@ export class Sfx {
     private lastShot = 0
     private slideGain: GainNode | null = null
     private slideFilter: BiquadFilterNode | null = null
-    /** The callouts' hall, made on the first one. */
-    private room: ConvolverNode | null = null
-    /** Callout recordings, decoded (audio/callouts/). */
-    private readonly recordings = new Map<CalloutId, AudioBuffer>()
+    /** The voice pack's clips by moment, decoded, and the one each moment played last. */
+    private readonly clips = new Map<MomentId, AudioBuffer[]>()
+    private readonly lastClip = new Map<MomentId, AudioBuffer>()
+    /** The reaction playing, and how much it matters. */
+    private speaking: { source: AudioBufferSourceNode; priority: number } | null = null
+    /** The room and echoes the reactions play in (made with the audio). */
+    private space: VoiceSpace | null = null
     muted = localStorage.getItem(MUTE_KEY) === '1' || new URLSearchParams(location.search).has('mute')
 
     constructor() {
@@ -46,7 +51,8 @@ export class Sfx {
         this.context = context
         this.master = master
         this.noise = noise
-        this.loadRecordings(context)
+        this.space = new VoiceSpace(context, master)
+        this.loadClips(context)
     }
 
     /** The running context and its master, for the car voices (null until the first key or click). */
@@ -192,95 +198,41 @@ export class Sfx {
     }
 
     /**
-     * A kill callout. Its recording, if one is in audio/callouts/, plays on its own as recorded.
-     * Otherwise: a punch per hit, each a step higher, a low chord ringing in the hall, then the
-     * line spoken.
+     * A voice reaction (data/reactions.ts): a clip from the pack's folder for the moment, never the
+     * same one twice running, played in the voices' space (a room, sometimes an echo). It cuts off
+     * a lower one still playing, and is dropped under an equal or higher one.
      */
-    callout(id: CalloutId): void {
-        const context = this.context
-        const master = this.master
-        if (!context || !master || this.muted) return
-        const recording = this.recordings.get(id)
-        if (recording) {
-            const source = context.createBufferSource()
-            source.buffer = recording
-            const gain = context.createGain()
-            gain.gain.value = calloutVoice.recording
-            source.connect(gain).connect(master)
-            source.start()
-            return
+    react(id: MomentId): void {
+        const pool = this.clips.get(id)
+        if (!this.space || this.muted || !pool?.length) return
+        const priority = moments[id].priority
+        if (this.speaking && this.speaking.priority >= priority) return
+        this.speaking?.source.stop()
+        const choices = pool.length > 1 ? pool.filter((clip) => clip !== this.lastClip.get(id)) : pool
+        const clip = choices[Math.floor(Math.random() * choices.length)]
+        this.lastClip.set(id, clip)
+        const source = this.space.play(clip)
+        const speaking = { source, priority }
+        source.onended = () => {
+            if (this.speaking === speaking) this.speaking = null
         }
-        const line = callouts[id]
-        const step = 0.13
-        for (let i = 0; i < line.hits; i++) {
-            const lift = 2 ** ((line.lift + 2 * i) / 12)
-            this.thump(0.5, 140 * lift, 48 * lift, 0.4, 0.02 + i * step)
-            this.burst(0.22, 0.16, 'lowpass', 1100 * lift, 0.7, 300, 0.02 + i * step)
-        }
-        // The chord: root, fifth and octave on soft saws, under a low lid
-        const t = context.currentTime + 0.02 + (line.hits - 1) * step
-        const room = this.hall(context, master)
-        const lid = context.createBiquadFilter()
-        lid.type = 'lowpass'
-        lid.frequency.setValueAtTime(900, t)
-        lid.frequency.exponentialRampToValueAtTime(300, t + 1.2)
-        lid.Q.value = 0.7
-        const gain = context.createGain()
-        gain.gain.setValueAtTime(0, t)
-        gain.gain.linearRampToValueAtTime(0.08, t + 0.03)
-        gain.gain.exponentialRampToValueAtTime(0.0005, t + 1.4)
-        lid.connect(gain)
-        gain.connect(master)
-        gain.connect(room)
-        const root = 73.4 * 2 ** ((line.lift + 2 * (line.hits - 1)) / 12) // from D2
-        for (const ratio of [1, 1.5, 2]) {
-            const osc = context.createOscillator()
-            osc.type = 'sawtooth'
-            osc.frequency.value = root * ratio
-            osc.connect(lid)
-            osc.start(t)
-            osc.stop(t + 1.5)
-        }
-        window.setTimeout(() => this.speak(line.say), (t - context.currentTime + 0.12) * 1000)
+        this.speaking = speaking
     }
 
-    private hall(context: AudioContext, master: GainNode): ConvolverNode {
-        if (this.room) return this.room
-        const room = context.createConvolver()
-        room.buffer = hall(context)
-        const level = context.createGain()
-        level.gain.value = 0.6
-        room.connect(level).connect(master)
-        return (this.room = room)
-    }
-
-    /** Decode whichever callout recordings are in audio/callouts/, once the audio starts. */
-    private loadRecordings(context: AudioContext): void {
-        for (const [id, line] of Object.entries(callouts) as [CalloutId, (typeof callouts)[CalloutId]][]) {
-            const url = Object.entries(recordingUrls).find(([path]) => path.split('/').pop()!.replace(/\.[^.]+$/, '') === line.recording)?.[1]
-            if (!url) continue
+    /** Decode the voice pack's clips (audio/voice/<pack>/<moment>/), once the audio starts. */
+    private loadClips(context: AudioContext): void {
+        for (const [path, url] of Object.entries(clipUrls)) {
+            const [pack, id] = path.split('/').slice(-3, -1)
+            if (pack !== PACK || !(id in moments)) continue
             fetch(url)
                 .then((response) => response.arrayBuffer())
                 .then((data) => context.decodeAudioData(data))
-                .then((buffer) => this.recordings.set(id, buffer))
-                .catch((error) => console.warn(`Callout recording ${line.recording} unreadable, synthesising it instead:`, error))
+                .then((buffer) => {
+                    const pool = this.clips.get(id as MomentId) ?? []
+                    pool.push(buffer)
+                    this.clips.set(id as MomentId, pool)
+                })
+                .catch((error) => console.warn(`Voice clip ${path} unreadable:`, error))
         }
-    }
-
-    /** The browser's own voice, deep and unhurried (data/callouts.ts `calloutVoice`). */
-    private speak(text: string): void {
-        if (this.muted || !('speechSynthesis' in window)) return
-        const utterance = new SpeechSynthesisUtterance(text)
-        const voices = speechSynthesis.getVoices()
-        const voice =
-            calloutVoice.prefer.map((name) => voices.find((v) => v.name.startsWith(name))).find(Boolean) ??
-            voices.find((v) => v.lang.startsWith('en'))
-        if (voice) utterance.voice = voice
-        utterance.lang = voice?.lang ?? 'en-GB'
-        utterance.pitch = calloutVoice.pitch
-        utterance.rate = calloutVoice.rate
-        utterance.volume = calloutVoice.volume
-        speechSynthesis.cancel() // a newer callout never waits behind an older one
-        speechSynthesis.speak(utterance)
     }
 }

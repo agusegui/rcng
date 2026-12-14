@@ -6,8 +6,5 @@ dist
 .env
 .env.*
 art/refcheck/out/
-# Kill callout recordings: dropped in locally, not ours to share
-src/audio/callouts/*
-!src/audio/callouts/.gitkeep
 # Source art (Blender files, Paper and Nano Banana references): kept on this machine only
 art/

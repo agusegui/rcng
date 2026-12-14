@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { CarAudio, type CarSound } from './audio/CarAudio'
 import { Announcer } from './combat/Announcer'
+import { Reactions } from './combat/Reactions'
 import { ArmsVisual } from './combat/ArmsVisual'
 import { Combat } from './combat/Combat'
 import { Combatant } from './combat/Combatant'
@@ -176,12 +177,11 @@ async function start() {
         showStats: params.has('fps') || params.has('debug'),
     })
 
-    // Kill callouts: a stinger and a line, and the message line shows it
+    // Kill callouts on the message line; the voice pack's reactions to the fight's moments
     const announcer = new Announcer(combat)
-    announcer.events.on('callout', (id, by) => {
-        combat.sfx.callout(id)
-        hud.callout(callouts[id].text, id === 'firstBlood' ? null : by)
-    })
+    announcer.events.on('callout', (id, by) => hud.callout(callouts[id], id === 'firstBlood' ? null : by))
+    const reactions = new Reactions(combat)
+    reactions.events.on('moment', (id) => combat.sfx.react(id))
 
     // ------------------------------------------------------------------ pad
     // Rumble follows the player's view shaking (shots, rockets, blasts, rams), hits taken,
@@ -450,6 +450,7 @@ async function start() {
         vehicle.setMode('high', true)
         combat.reset()
         announcer.reset()
+        reactions.reset()
         rivals?.reset()
         standings?.reset()
         if (!world || !race) return place(PROVING_SPAWN)
@@ -525,6 +526,7 @@ async function start() {
         race?.reset()
         combat.reset()
         announcer.reset()
+        reactions.reset()
         rivals?.reset()
         standings?.reset()
         world?.scenery.setStartLights(0)
@@ -754,7 +756,7 @@ async function start() {
         Object.assign(window, {
             rcng: {
                 stage, physics, vehicle, visual, player, ticker, world, race, camera, builder, livery, tent: paddock,
-                combat, rivals, me, arms, hud, standings, carAudio, announcer, inputs, rumble,
+                combat, rivals, me, arms, hud, standings, carAudio, announcer, reactions, inputs, rumble,
                 selectCar, setBuild, enterGarage, enterDrive, showBay, fitCheck,
                 get build() { return build },
                 get mode() { return mode },
