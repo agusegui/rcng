@@ -119,8 +119,8 @@ export const mars: MapDef = {
             { name: 'Frozen lake', fromPoint: 11 },
             { name: 'Crater rim & dunes', fromPoint: 19 },
         ],
-        // Half the road wide, just before the canyon: fly it, or take the bridge beside it
-        kickers: [{ point: 6, offset: 8, length: 9, height: 1.8, table: 1, landing: 12, widthRatio: 0.5 }],
+        // Across the road just before the canyon: fly it, or roll over it onto the bridge
+        kickers: [{ point: 6, offset: 8, length: 9, height: 1.8, table: 1, landing: 12 }],
         bridges: [{ point: 6, offset: 10, length: 24 }],
         colors: {
             asphalt: '#34302f',

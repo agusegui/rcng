@@ -80,9 +80,8 @@ export const redMesa: MapDef = {
             { name: 'Mesa top & esses', fromPoint: 6 },
             { name: 'Wash & creek', fromPoint: 11 },
         ],
-        // Tabletop on the crest: launch over the brow, land on its back ramp. Half the road
-        // width, so it's a choice — the line beside it is slower but keeps you planted.
-        kickers: [{ point: 6, offset: -8, length: 8, height: 1.6, table: 2, landing: 11, widthRatio: 0.5 }],
+        // Tabletop on the crest: launch over the brow, land on its back ramp
+        kickers: [{ point: 6, offset: -8, length: 8, height: 1.6, table: 2, landing: 11 }],
     },
     environment: {
         skyTop: '#5d8fc4',

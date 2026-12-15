@@ -34,8 +34,6 @@ export interface KickerDef {
     table?: number
     /** Landing ramp length (m). Default 1.6 × length. */
     landing?: number
-    /** Fraction of the road width the ramp covers. */
-    widthRatio?: number
 }
 
 /** A stretch of road carried over the ground (a canyon) instead of resting on it. */

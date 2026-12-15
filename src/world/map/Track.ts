@@ -62,6 +62,25 @@ const SPACING = 1.5
 const GRID = 12
 const UP = new THREE.Vector3(0, 1, 0)
 
+/**
+ * A kicker's deck runs this far past each road edge (the terrain's flat shoulder), so a car on
+ * the edge keeps all four wheels on it: with the deck stopping at the edge, the outer wheels
+ * dropped onto the flank and rolled the car.
+ */
+const KICKER_SHOULDER = 1.6
+/** Kicker flanks: metres out per metre down (≈ 22°), gentle enough to drive down off the deck. */
+const FLANK_RUN = 2.5
+/** How far a flank goes on below the road, so it meets the verge wherever that dips a little. */
+const FLANK_BURY = 0.4
+/**
+ * Bridge rails: how far out from the road edge they stand and how high over the road. Where the
+ * road runs on into solid ground they start `runIn` samples before the span (and end as many
+ * after it), flared `flare` further out at the end, so a car on the shoulder is caught inside
+ * and glances off instead of meeting the rail's end head-on. The flare is all on the ground:
+ * over the canyon it would leave a slot between the road edge and the rail.
+ */
+const RAIL = { out: 0.35, height: 0.75, flare: 1.6, runIn: 5 }
+
 export class Track {
     readonly samples: TrackSample[]
     readonly length: number
@@ -78,6 +97,8 @@ export class Track {
     /** Each gap's stretch (distances from the start line): no road, nowhere to put a car. */
     readonly gapSpans: { from: number; to: number }[] = []
     private readonly grid = new Map<number, number[]>()
+    /** How high a kicker lifts the road at a sample (bridge rails rise with it). */
+    private readonly kickerLift = new Map<number, number>()
 
     constructor(private readonly def: TrackDef, physics: Physics, seed: number) {
         this.group.name = 'track'
@@ -224,6 +245,12 @@ export class Track {
         return this.gapSpans.some((span) => (span.to - d + this.length) % this.length < (span.to - span.from + this.length) % this.length + runUp)
     }
 
+    /** Whether `distance` is on a kicker (its flanks cover the verge: nothing stands there). */
+    onKicker(distance: number): boolean {
+        const d = ((distance % this.length) + this.length) % this.length
+        return this.kickerSpans.some((span) => (d - span.from + this.length) % this.length <= (span.to - span.from + this.length) % this.length)
+    }
+
     indexAt(distance: number): number {
         const m = this.samples.length
         return ((Math.round(distance / this.spacing) % m) + m) % m
@@ -358,14 +385,20 @@ export class Track {
     }
 
     /**
-     * Tabletop kickers: up-ramp → flat deck → landing ramp. Fast cars launch off the lip
-     * and land on the down-ramp; slow cars just roll over. (A bare wedge with a vertical
+     * Tabletop kickers: up-ramp → flat deck → landing ramp, across the whole road. Fast cars launch
+     * off the lip and land on the down-ramp; slow cars just roll over. (A bare wedge with a vertical
      * back made the buggy seesaw nose-first off the lip at climbing speed.)
+     * - No walls: past each road edge the deck runs down a flank into the verge. Half-road kickers
+     *   with sheer sides left a lane beside them, and a car that clipped a side slid under the
+     *   deck (its collider was only the top) and stuck there on its roof.
+     * - On a bridge the deck runs out to the rails instead, and the rails rise with it.
      */
     private buildKickers(physics: Physics): void {
         const m = this.samples.length
         const yellow = new THREE.Color('#f2b21b')
         const dark = new THREE.Color('#2a2420')
+        const side = new THREE.Color({ ...roadColors, ...this.def.colors }.dirt)
+        const railed = this.railLine()
         for (const kicker of this.def.kickers) {
             const up = kicker.length
             const deck = kicker.table ?? 2
@@ -373,45 +406,93 @@ export class Track {
             const lip = this.indexAt(this.pointDistances[kicker.point] + kicker.offset)
             const first = lip - Math.round(up / this.spacing)
             const last = lip + Math.round((deck + down) / this.spacing)
-            const profile = (s: number) => (s < up ? s / up : s < up + deck ? 1 : Math.max(0, 1 - (s - up - deck) / down)) * kicker.height
+            const lipRow = lip - first
+            // No landing (a gap kicker): the deck ends at the lip, full height
+            const profile = (s: number) => (s < up ? s / up : s <= up + deck || down <= 0 ? 1 : Math.max(0, 1 - (s - up - deck) / down)) * kicker.height
             this.kickerSpans.push({ from: this.samples[(first + m) % m].distance, to: this.samples[(last + m) % m].distance })
 
+            // Each row across: left flank foot, left deck edge, right deck edge, right flank foot
             const rows: THREE.Vector3[][] = []
-            const stripe: boolean[] = []
+            const lifts: number[] = []
             for (let i = first; i <= last; i++) {
-                const sample = this.samples[(i + m) % m]
-                const half = (sample.width * (kicker.widthRatio ?? 0.55)) / 2
+                const index = (i + m) % m
+                const sample = this.samples[index]
                 const lift = profile((i - first) * this.spacing)
-                rows.push([this.point(sample, -half, 0), this.point(sample, -half, lift), this.point(sample, half, lift), this.point(sample, half, 0)])
-                stripe.push(i < lip && (i - first) % 2 === 1)
+                this.kickerLift.set(index, Math.max(lift, this.kickerLift.get(index) ?? 0))
+                const rail = railed.get(index)
+                const half = sample.width / 2 + (rail ?? KICKER_SHOULDER)
+                const out = rail === undefined ? half + (lift + FLANK_BURY) * FLANK_RUN : half
+                const foot = rail === undefined ? -FLANK_BURY : lift
+                rows.push([this.point(sample, -out, foot), this.point(sample, -half, lift), this.point(sample, half, lift), this.point(sample, out, foot)])
+                lifts.push(lift)
             }
+
             const positions: number[] = []
             const colors: number[] = []
             const vertices: number[] = []
             const indices: number[] = []
             rows.forEach((row) => row.forEach((p) => vertices.push(p.x, p.y, p.z)))
-            for (let k = 0; k < rows.length - 1; k++) {
-                const a = rows[k]
-                const b = rows[k + 1]
-                // Chevrons on the up-ramp, a yellow lip edge, dark deck and landing
-                const top = k === Math.round(up / this.spacing) - 1 ? yellow : stripe[k] ? yellow : dark
-                const faces: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Color][] = [
-                    [a[1], b[1], b[2], a[2], top],
-                    [a[0], b[0], b[1], a[1], dark],
-                    [a[2], b[2], b[3], a[3], dark],
-                ]
-                for (const [p0, p1, p2, p3, color] of faces) {
-                    for (const p of [p0, p2, p1, p0, p3, p2]) {
-                        positions.push(p.x, p.y, p.z)
+            const all = rows.flat()
+            // One quad, drawn and solid; a flank squeezed to nothing beside a rail is skipped
+            const quad = (i0: number, i1: number, i2: number, i3: number, color: THREE.Color) => {
+                for (const [a, b, c] of [[i0, i2, i1], [i0, i3, i2]]) {
+                    const [p, q, r] = [all[a], all[b], all[c]]
+                    if (q.clone().sub(p).cross(r.clone().sub(p)).lengthSq() < 1e-8) continue
+                    for (const v of [p, q, r]) {
+                        positions.push(v.x, v.y, v.z)
                         colors.push(color.r, color.g, color.b)
                     }
+                    indices.push(a, b, c)
                 }
-                const base = k * 4
-                indices.push(base + 1, base + 5, base + 6, base + 1, base + 6, base + 2)
             }
+            for (let k = 0; k < rows.length - 1; k++) {
+                const a = k * 4
+                const b = a + 4
+                // Chevrons on the up-ramp, a yellow lip edge, dark deck and landing
+                const top = k === lipRow - 1 || (k < lipRow && k % 2 === 1) ? yellow : dark
+                quad(a + 1, b + 1, b + 2, a + 2, top)
+                quad(a, b, b + 1, a + 1, side)
+                quad(a + 2, b + 2, b + 3, a + 3, side)
+            }
+            // An end still standing (a gap kicker's lip) gets a face of its own
+            for (const k of [0, rows.length - 1]) if (lifts[k] > 0.01) quad(k * 4, k * 4 + 1, k * 4 + 2, k * 4 + 3, side)
             this.group.add(this.mesh(positions, colors, 'kicker', true))
             physics.addTrimesh(new Float32Array(vertices), new Uint32Array(indices), this.samples[(lip + m) % m].surface)
         }
+    }
+
+    /**
+     * A bridge's railed samples, first to last: its span, plus a run-in and run-out over solid
+     * road either side (none into a gap), and how far each end reaches past the span.
+     */
+    private railExtent(span: { from: number; to: number }): { first: number; last: number; before: number; after: number } {
+        const m = this.samples.length
+        const start = this.indexAt(span.from)
+        const end = start + Math.round(((span.to - span.from + this.length) % this.length) / this.spacing)
+        const reach = (from: number, step: number) => {
+            let k = 0
+            while (k < RAIL.runIn && !this.samples[(((from + step * (k + 1)) % m) + m) % m].gap) k++
+            return k
+        }
+        const before = reach(start, -1)
+        const after = reach(end, 1)
+        return { first: start - before, last: end + after, before, after }
+    }
+
+    /** Every railed sample → how far out from the road edge its rails stand (flared on a run-in). */
+    private railLine(): Map<number, number> {
+        const m = this.samples.length
+        const out = new Map<number, number>()
+        for (const span of this.bridgeSpans) {
+            const { first, last, before, after } = this.railExtent(span)
+            for (let i = first; i <= last; i++) {
+                // Only a full run-in flares; a short one (a gap's edge) stands straight
+                const inRun = before === RAIL.runIn ? 1 - (i - first) / RAIL.runIn : 0
+                const outRun = after === RAIL.runIn ? 1 - (last - i) / RAIL.runIn : 0
+                out.set((i + m) % m, RAIL.out + RAIL.flare * Math.max(0, inRun, outRun))
+            }
+        }
+        return out
     }
 
     /**
@@ -423,9 +504,11 @@ export class Track {
         const steel = new THREE.Color('#3a3b40')
         const rail = new THREE.Color('#e9e4d8')
         const stripe = new THREE.Color('#e0562a')
+        // A rail stands its height over whatever a kicker lifts the road to
+        const top = (i: number) => RAIL.height + (this.kickerLift.get((i + m) % m) ?? 0)
+        const railLine = this.railLine()
         for (const span of this.bridgeSpans) {
-            const first = this.indexAt(span.from) - 2
-            const last = this.indexAt(span.from) + Math.round(((span.to - span.from + this.length) % this.length) / this.spacing) + 2
+            const { first, last } = this.railExtent(span)
             const positions: number[] = []
             const colors: number[] = []
             const quad = (p: THREE.Vector3[], color: THREE.Color) => {
@@ -440,15 +523,16 @@ export class Track {
                 for (let i = first; i <= last; i++) {
                     const a = this.samples[(i + m) % m]
                     const b = this.samples[(i + 1 + m) % m]
-                    const half = (sample: TrackSample) => side * (sample.width / 2 + 0.35)
+                    const half = (sample: TrackSample) => side * (sample.width / 2 + RAIL.out)
+                    const line = (sample: TrackSample, k: number) => side * (sample.width / 2 + (railLine.get((k + m) % m) ?? RAIL.out))
                     // Girder web, down to 2.2 m under the deck
                     if (i < last) {
                         quad([this.point(a, half(a), -0.6), this.point(a, half(a), -2.2), this.point(b, half(b), -2.2), this.point(b, half(b), -0.6)], steel)
                         const color = Math.floor(a.distance / 3) % 2 ? rail : stripe
-                        quad([this.point(a, half(a), 0), this.point(a, half(a), 0.75), this.point(b, half(b), 0.75), this.point(b, half(b), 0)], color)
+                        quad([this.point(a, line(a, i), 0), this.point(a, line(a, i), top(i)), this.point(b, line(b, i + 1), top(i + 1)), this.point(b, line(b, i + 1), 0)], color)
                     }
-                    for (const lift of [0, 0.75]) {
-                        const p = this.point(a, half(a), lift)
+                    for (const lift of [0, top(i)]) {
+                        const p = this.point(a, line(a, i), lift)
                         vertices.push(p.x, p.y, p.z)
                     }
                     if (i > first) {
@@ -462,7 +546,7 @@ export class Track {
             for (let i = first; i < last; i++) {
                 const a = this.samples[(i + m) % m]
                 const b = this.samples[(i + 1 + m) % m]
-                const w = (sample: TrackSample) => sample.width / 2 + 0.35
+                const w = (sample: TrackSample) => sample.width / 2 + RAIL.out
                 quad([this.point(a, -w(a), -2.2), this.point(a, w(a), -2.2), this.point(b, w(b), -2.2), this.point(b, -w(b), -2.2)], steel)
             }
             this.group.add(this.mesh(positions, colors, 'bridge', true))

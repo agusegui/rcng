@@ -137,7 +137,7 @@ export const moon: MapDef = {
         // The whole road wide, right up to the rift's near edge: 7 m of open rift, then the landing
         // deck (a bridge over the rift's far half), lower than the lip and falling away. At a third
         // of a g that's a long float; arrive slow and you drop in
-        kickers: [{ point: 17, offset: 7, length: 12, height: 2.2, table: 0, landing: 0, widthRatio: 1 }],
+        kickers: [{ point: 17, offset: 7, length: 12, height: 2.2, table: 0, landing: 0 }],
         gaps: [{ point: 17, offset: 7, length: 7 }],
         bridges: [{ point: 17, offset: 14, length: 17 }],
         colors: {

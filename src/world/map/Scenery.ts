@@ -290,7 +290,7 @@ export class Scenery {
         const orange = new THREE.Color('#ff7a1a')
         const white = new THREE.Color('#f2eee6')
         this.around((sample, i) => {
-            if (sample.surface === 'asphalt' || i % 8) return
+            if (sample.surface === 'asphalt' || i % 8 || this.track.onKicker(sample.distance)) return
             for (const side of [-1, 1]) {
                 const lateral = side * (sample.width / 2 + 1)
                 const x = sample.position.x + sample.right.x * lateral

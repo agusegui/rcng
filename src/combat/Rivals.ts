@@ -189,8 +189,8 @@ export class Rival {
             this.laneTimer = 3 + Math.random() * 4
             this.laneTarget = (Math.random() * 2 - 1) * Math.max(0, sample.width / 2 - 1.8)
         }
-        // A kicker coming up: line up on its centre and take the jump. It covers half the road,
-        // and a car that clips its edge, half on and half off, high-centres on the side.
+        // A kicker coming up: line up on its centre and take the jump square. Off its edge a car
+        // flies crooked, or rides a flank down into the verge.
         const kicker = track.kickerSpans.some((span) => {
             const ahead = (span.from - sample.distance + track.length) % track.length
             const inside = (sample.distance - span.from + track.length) % track.length < (span.to - span.from + track.length) % track.length
