@@ -71,6 +71,21 @@ export interface WheelState {
 
 const tmpVector = new THREE.Vector3()
 
+/**
+ * The most side stiffness a wheel can take. Rapier's ray-cast vehicle works out each wheel's side
+ * grip on its own, from the same velocities, so the four overshoot together: past the limit the
+ * car's yaw flips every step and never settles, a buzz you see and feel in the pad.
+ * - Rolling, the limit is folio's own stiffness, 3 (an All-Terrain on Rally Dampers). Street tyres
+ *   (× 1.2) and the Coilovers and Adaptive shocks (× 1.12, × 1.08) went past it and buzzed whenever
+ *   the throttle was light; full throttle hid it, using up the tyre's grip.
+ * - Stopped, the brake's hold adds to the overshoot and the limit drops to about 2.3: cars on the
+ *   grid and the turntable trembled and turned a few degrees in place, even on All-Terrains.
+ * Measured on all six cars and four tyres (2026-12-14). Grip itself (frictionSlip) is untouched.
+ */
+const SIDE_STIFFNESS = { parked: 2, rolling: 3 }
+/** Speeds (sim units, ≈ 7 → 22 km/h) over which the parked limit gives way to the rolling one. */
+const PARKED_SPEED = [1, 3] as const
+
 export interface FittedParts {
     engine: EngineTune
     turbo: TurboSpec
@@ -438,6 +453,7 @@ export class VehiclePhysics {
         // The engine turns at road speed × the range's ratio; slow in high range, it lugs
         const engineSpeed = this.speed * mode.ratio
         const lugged = lugFactor(engine, this.speed, mode.ratio)
+        const sideLimit = lerp(SIDE_STIFFNESS.parked, SIDE_STIFFNESS.rolling, THREE.MathUtils.smoothstep(this.speed, ...PARKED_SPEED))
 
         this.wheels.forEach((wheel, index) => {
             // Surface under this wheel × mounted tire
@@ -476,6 +492,7 @@ export class VehiclePhysics {
             const pull = controls.accelerating * boostForce * curve * mode.force * share * held * headroom
             const engineForce = wheel.driven && engineAllowed ? (pull / (1 + overflowSpeed) / this.load) * driveStep * flow : 0
             const sideGrip = (1 - 0.4 * slip) * (index >= 2 && this.handbraking ? drift.handbrake : 1)
+            const side = settings.sideFrictionStiffness * this.tire.lateral * shock.lateral * sideGrip
 
             // Rapier ignores brake while engine force is applied, so bog-down drag only acts when coasting,
             // and on an undriven wheel being shoved through soft ground (2H's other axle)
@@ -487,7 +504,7 @@ export class VehiclePhysics {
             this.controller.setWheelEngineForce(index, engineForce)
             this.controller.setWheelBrake(index, wheelBrake)
             this.controller.setWheelFrictionSlip(index, wheel.grip)
-            this.controller.setWheelSideFrictionStiffness(index, settings.sideFrictionStiffness * this.tire.lateral * shock.lateral * sideGrip)
+            this.controller.setWheelSideFrictionStiffness(index, Math.min(side, sideLimit))
             this.controller.setWheelSuspensionRestLength(index, settings.suspensionHeights[suspension] + shock.restLength)
             this.controller.setWheelSuspensionStiffness(index, settings.suspensionStiffness[suspension] * shock.stiffness)
         })
