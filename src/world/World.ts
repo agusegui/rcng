@@ -13,6 +13,7 @@ import * as THREE from 'three/webgpu'
 import type { Physics } from '../physics/Physics'
 import type { VehiclePhysics } from '../physics/VehiclePhysics'
 import type { Stage } from '../render/Stage'
+import { Dust, DUST } from './Dust'
 import { Scenery } from './map/Scenery'
 import { Terrain } from './map/Terrain'
 import { Track } from './map/Track'
@@ -26,6 +27,8 @@ export class World {
     readonly scenery: Scenery
     /** The garage tent, if the map has a paddock. */
     readonly tent: Tent | null = null
+    /** ?dust: what the wheels throw up, and the haze it leaves. */
+    readonly dust: Dust | null = null
     /** Milliseconds spent building, for the debug panel. */
     readonly buildTime: number
 
@@ -38,6 +41,8 @@ export class World {
         const paddock = def.paddock ? this.paddockPose(def.paddock.distance, def.paddock.side, def.paddock.offset) : null
         const pads: FlatPad[] = paddock ? [{ x: paddock.position.x, z: paddock.position.z, radius: Tent.radius, blend: 9, height: paddock.position.y }] : []
         this.terrain = new Terrain(def.terrain, this.track, def.seed, physics, pads)
+        // ?trail: the trail's meshes ease onto the terrain, so they wait for it
+        this.track.dress(this.terrain, physics)
         this.scenery = new Scenery(def, this.track, this.terrain, physics, pads)
 
         this.group.add(this.terrain.mesh, this.terrain.skirt, this.track.group, this.scenery.group)
@@ -48,6 +53,7 @@ export class World {
         if (this.terrain.water) this.group.add(this.terrain.water)
         stage.scene.add(this.group)
         stage.setEnvironment(def.environment)
+        if (DUST) this.dust = new Dust(stage, this.terrain)
 
         // Static world: compute matrices once
         this.group.updateMatrixWorld(true)

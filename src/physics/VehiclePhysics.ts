@@ -67,9 +67,29 @@ export interface WheelState {
     slip: number
     /** Its share of the car's weight (1 = a quarter; 0 in the air), smoothed. */
     load: number
+    /** The road's relief under it (m, ?relief): its mount drops by this much. */
+    relief: number
+    /** Where the last relief search ended on the track (a sample index; -1 = none yet). */
+    reliefHint: number
+    /** Whether `relief` was read off the road last step (so its change is the road moving, not a landing). */
+    reliefLive: boolean
 }
 
 const tmpVector = new THREE.Vector3()
+
+/**
+ * How much of the relief's slope reaches the wheel as a push (?relief): 1 would be a rigid wheel
+ * on a rigid bump; a tyre swallows some of it.
+ */
+const RELIEF_SLOPE = 0.6
+/**
+ * The road's share of the damper (?relief). Rapier's damper reads the chassis' own speed alone, so a
+ * ridge running under the wheel never reached it: the shock's softer (rebound) rate × how fast the
+ * ground rises there is added, the same both ways so washboard can't jack the car up, and capped so
+ * a step in the road is a knock, not a launch.
+ */
+const RELIEF_DAMPING = 1
+const RELIEF_KNOCK = 1.5
 
 /**
  * The most side stiffness a wheel can take. Rapier's ray-cast vehicle works out each wheel's side
@@ -127,6 +147,8 @@ export class VehiclePhysics {
     burn = 0
     /** That charge's full length, for the HUD's draining cell. */
     burnLength = 1
+    /** The relief's rise and fall under all four wheels this step (m), for the pad's rumble. */
+    reliefRate = 0
     /** A press of boost: `true` lit a charge, `false` found none left (HUD flash, sound). */
     onCharge: ((lit: boolean) => void) | null = null
     private boostHeld = false
@@ -250,6 +272,9 @@ export class VehiclePhysics {
                 driven: true,
                 slip: 0,
                 load: 1,
+                relief: 0,
+                reliefHint: -1,
+                reliefLive: false,
             })
         }
         this.applyWheelSettings()
@@ -455,6 +480,7 @@ export class VehiclePhysics {
         const lugged = lugFactor(engine, this.speed, mode.ratio)
         const sideLimit = lerp(SIDE_STIFFNESS.parked, SIDE_STIFFNESS.rolling, THREE.MathUtils.smoothstep(this.speed, ...PARKED_SPEED))
 
+        this.reliefRate = 0
         this.wheels.forEach((wheel, index) => {
             // Surface under this wheel × mounted tire
             wheel.surface = this.physics.surfaceAt(this.controller.wheelGroundObject(index), wheel.contactPoint)
@@ -499,6 +525,36 @@ export class VehiclePhysics {
             const plough = !wheel.driven && wheel.inContact && engineAllowed ? Math.max(0, traction.soft - flow) * traction.plough : 0
             const drag = coasting ? (1 - Math.min(flow, 1)) * drive.coastDrag : plough
             const wheelBrake = (brake + drag) * drive.brakeAmplitude * ticker.deltaScaled
+
+            // The road's relief (?relief, world/map/relief.ts): the mount drops by the height under
+            // the wheel, so spring and damper meet the bump; the slope under it pushes the wheel
+            if (!this.physics.relief && wheel.relief) {
+                // Relief switched off: the mount back where it belongs
+                wheel.relief = 0
+                this.controller.setWheelChassisConnectionPointCs(index, wheel.basePosition)
+            } else if (this.physics.relief) {
+                const relief = wheel.inContact ? this.physics.reliefAt(this.controller.wheelGroundObject(index), wheel.contactPoint, wheel) : null
+                const height = relief?.height ?? 0
+                const rise = relief && wheel.reliefLive ? (height - wheel.relief) / Math.max(ticker.deltaScaled, 1e-4) : 0
+                this.reliefRate += Math.abs(height - wheel.relief)
+                wheel.relief = height
+                wheel.reliefLive = !!relief
+                const base = wheel.basePosition
+                this.controller.setWheelChassisConnectionPointCs(index, { x: base.x, y: base.y - height, z: base.z })
+                if (relief) {
+                    const force = this.controller.wheelSuspensionForce(index) ?? 0
+                    const static_ = (this.mass * 9.81) / this.wheels.length
+                    const damper = settings.suspensionRelaxation * shock.relaxation * RELIEF_DAMPING * rise * this.mass
+                    const knock = clamp(damper, -force, RELIEF_KNOCK * static_) * vehicleStep
+                    const push = -force * RELIEF_SLOPE * vehicleStep
+                    const normal = this.controller.wheelContactNormal(index) ?? { x: 0, y: 1, z: 0 }
+                    this.body.applyImpulseAtPoint(
+                        { x: relief.slopeX * push + normal.x * knock, y: normal.y * knock, z: relief.slopeZ * push + normal.z * knock },
+                        wheel.contactPoint,
+                        true,
+                    )
+                }
+            }
 
             const suspension = controls.suspensions[index] ?? 'low'
             this.controller.setWheelEngineForce(index, engineForce)

@@ -9,12 +9,18 @@
 
 import * as THREE from 'three/webgpu'
 import type { SurfaceId } from '../../data/surfaces'
+import { lookPart } from '../../core/flags'
 import type { Physics } from '../../physics/Physics'
 import { fbm, smoothstep, valueNoise } from '../noise'
+import { coverOf, groundMaterial, setShore } from './groundLook'
+import { TRAIL } from './trail'
+import { waterMaterial } from './waterLook'
 import type { Track } from './Track'
 import type { FlatPad, TerrainColor, TerrainDef, WaterwayDef } from './types'
 
 const surfaceIndex: SurfaceId[] = ['asphalt', 'dirt', 'sand', 'mud', 'snow', 'ice']
+/** The smooth terrain with its detail (core/flags: on unless ?ground=0 or ?classic); trails need it. */
+const GROUND = lookPart('ground') || TRAIL
 
 /** The desert defaults; a map overrides any of them (`TerrainDef.palette`). */
 const desert: Record<TerrainColor, string> = {
@@ -41,12 +47,25 @@ export class Terrain {
     readonly surfaces: Uint8Array
     /** 1 where the road decides the ground (shoulders); 0 for natural ground cover. */
     private readonly corridor: Uint8Array
+    /**
+     * What each vertex looks like: the surface map, except that under ?trail the road's shoulders show
+     * the natural ground (the trail mesh brings the road's look; the physics keeps `surfaces`).
+     */
+    private readonly look: Uint8Array
+    /** The smooth mesh's vertex colours and covers (?ground), for colorAt / coverAt. */
+    private vertexColors: Float32Array | null = null
+    private vertexCovers: Float32Array | null = null
+    private vertexNormals: Float32Array | null = null
     readonly mesh: THREE.Mesh
     /** Flat apron from the terrain's edge to the horizon, so the world has no visible border. */
     readonly skirt: THREE.Mesh
     /** Mean height of the terrain's outer edge. */
     readonly edgeHeight: number
     readonly water: THREE.Mesh | null = null
+    /** The creek's water level (m), if the map has one. */
+    readonly waterLevel: number | null = null
+    /** Cells under the water (the water look's flood fill): what touches it, splashes (Dust). */
+    private waterCells: Uint8Array | null = null
 
     constructor(private readonly def: TerrainDef, track: Track, private readonly seed: number, physics: Physics, pads: FlatPad[] = []) {
         this.palette = Object.fromEntries(
@@ -110,13 +129,87 @@ export class Terrain {
                 this.surfaces[index] = surfaceIndex.indexOf(this.cover(x, z, this.heights[index], this.slope(ix, iz)))
             }
         }
+        this.look = this.surfaces
+        if (TRAIL) {
+            this.look = this.surfaces.slice()
+            for (let ix = 0; ix < n; ix++) {
+                for (let iz = 0; iz < n; iz++) {
+                    const index = iz + ix * n
+                    if (!corridor[index]) continue
+                    this.look[index] = surfaceIndex.indexOf(this.cover(-this.half + ix * this.cell, -this.half + iz * this.cell, this.heights[index], this.slope(ix, iz)))
+                }
+            }
+        }
 
-        this.mesh = this.buildMesh()
+        this.mesh = GROUND ? this.buildSmoothMesh() : this.buildMesh()
         const { skirt, edgeHeight } = this.buildSkirt()
         this.skirt = skirt
         this.edgeHeight = edgeHeight
         physics.addHeightfield(this.cells, this.heights, this.size, (x, z) => this.surfaceAt(x, z))
-        if (def.creek) this.water = this.buildWater(def.creek)
+        if (def.creek) {
+            this.waterLevel = def.creek.level
+            this.water = GROUND ? this.buildWaterLook(def.creek) : this.buildWater(def.creek)
+        }
+        setShore(GROUND && this.waterCells ? { level: this.waterLevel!, half: this.half, size: this.size, near: this.nearWater() } : null)
+    }
+
+    /** Is (x, z) in the creek or its pond? (By the flood fill with the water look, else by height.) */
+    inWater(x: number, z: number): boolean {
+        if (this.waterLevel === null) return false
+        const ix = Math.floor((x + this.half) / this.cell)
+        const iz = Math.floor((z + this.half) / this.cell)
+        if (ix < 0 || iz < 0 || ix >= this.cells || iz >= this.cells) return false
+        if (this.waterCells) return this.waterCells[ix * this.cells + iz] === 1
+        return this.heightAt(x, z) < this.waterLevel
+    }
+
+    /**
+     * How near the water (0–1) any point is, for the banks (groundLook.setShore): 1 within a cell
+     * of the water's cells, fading out three cells farther (a chamfer distance over the grid).
+     */
+    private nearWater(): (x: number, z: number) => number {
+        const N = this.cells
+        const water = this.waterCells!
+        const distance = new Float32Array(N * N)
+        for (let k = 0; k < N * N; k++) distance[k] = water[k] ? 0 : 1e3
+        const relax = (ix: number, iz: number, dx: number, dz: number, step: number) => {
+            const a = ix + dx
+            const b = iz + dz
+            if (a < 0 || b < 0 || a >= N || b >= N) return
+            const d = distance[a * N + b] + step
+            if (d < distance[ix * N + iz]) distance[ix * N + iz] = d
+        }
+        for (let ix = 0; ix < N; ix++) {
+            for (let iz = 0; iz < N; iz++) {
+                relax(ix, iz, -1, 0, 1)
+                relax(ix, iz, 0, -1, 1)
+                relax(ix, iz, -1, -1, Math.SQRT2)
+                relax(ix, iz, -1, 1, Math.SQRT2)
+            }
+        }
+        for (let ix = N - 1; ix >= 0; ix--) {
+            for (let iz = N - 1; iz >= 0; iz--) {
+                relax(ix, iz, 1, 0, 1)
+                relax(ix, iz, 0, 1, 1)
+                relax(ix, iz, 1, 1, Math.SQRT2)
+                relax(ix, iz, 1, -1, Math.SQRT2)
+            }
+        }
+        const near = (ix: number, iz: number) => {
+            const a = Math.max(0, Math.min(N - 1, ix))
+            const b = Math.max(0, Math.min(N - 1, iz))
+            return Math.max(0, Math.min(1, 1 - (distance[a * N + b] - 1) / 3))
+        }
+        return (x, z) => {
+            // Bilinear between cell centres
+            const gx = (x + this.half) / this.cell - 0.5
+            const gz = (z + this.half) / this.cell - 0.5
+            const ix = Math.floor(gx)
+            const iz = Math.floor(gz)
+            const fx = gx - ix
+            const fz = gz - iz
+            return (near(ix, iz) * (1 - fx) + near(ix + 1, iz) * fx) * (1 - fz) + (near(ix, iz + 1) * (1 - fx) + near(ix + 1, iz + 1) * fx) * fz
+        }
     }
 
     // ------------------------------------------------------------------ shape
@@ -285,6 +378,49 @@ export class Terrain {
             : h11 + (h10 - h11) * (1 - fx) + (h01 - h11) * (1 - fz)
     }
 
+    /**
+     * The smooth mesh's colour (and cover) at (x, z), interpolated on the same triangles it draws
+     * (?ground): what the ground looks like there, so a mesh laid over it (the trail's apron) can
+     * match it and meet it without a seam.
+     */
+    colorAt(x: number, z: number, out = new THREE.Color()): THREE.Color {
+        const [r, g, b] = this.blendAt(x, z, this.vertexColors, 3)
+        return out.setRGB(r, g, b)
+    }
+
+    /** The smooth mesh's shading normal at (x, z) (?ground): a mesh fading into the terrain takes it. */
+    normalAt(x: number, z: number, out = new THREE.Vector3()): THREE.Vector3 {
+        const [a, b, c] = this.blendAt(x, z, this.vertexNormals, 3)
+        return out.set(a, b, c).normalize()
+    }
+
+    coverAt(x: number, z: number): [number, number, number, number] {
+        const [a, b, c, d] = this.blendAt(x, z, this.vertexCovers, 4)
+        return [a, b, c, d]
+    }
+
+    private blendAt(x: number, z: number, data: Float32Array | null, size: number): number[] {
+        if (!data) return new Array(size).fill(0)
+        const n = this.cells + 1
+        const gx = (x + this.half) / this.cell
+        const gz = (z + this.half) / this.cell
+        const ix = Math.min(Math.max(Math.floor(gx), 0), this.cells - 1)
+        const iz = Math.min(Math.max(Math.floor(gz), 0), this.cells - 1)
+        const fx = Math.min(Math.max(gx - ix, 0), 1)
+        const fz = Math.min(Math.max(gz - iz, 0), 1)
+        // Vertex (ix, iz) lives at ix * n + iz in the smooth mesh
+        const at = (i: number, j: number, k: number) => data[(i * n + j) * size + k]
+        const out: number[] = []
+        for (let k = 0; k < size; k++) {
+            const v00 = at(ix, iz, k)
+            const v10 = at(ix, iz + 1, k)
+            const v01 = at(ix + 1, iz, k)
+            const v11 = at(ix + 1, iz + 1, k)
+            out.push(fx + fz < 1 ? v00 + (v01 - v00) * fx + (v10 - v00) * fz : v11 + (v10 - v11) * (1 - fx) + (v01 - v11) * (1 - fz))
+        }
+        return out
+    }
+
     surfaceAt(x: number, z: number): SurfaceId {
         const n = this.cells + 1
         const ix = Math.min(Math.max(Math.round((x + this.half) / this.cell), 0), n - 1)
@@ -344,6 +480,66 @@ export class Terrain {
         return mesh
     }
 
+    /**
+     * The same triangles as buildMesh (Rapier's split), but sharing vertices: smooth normals, and
+     * each vertex coloured by the mean of the faces around it (no per-facet grain: the shader
+     * brings the detail). A `cover` attribute carries the ground's surface for the shader.
+     */
+    private buildSmoothMesh(): THREE.Mesh {
+        const cells = this.cells
+        const n = cells + 1
+        const positions = new Float32Array(n * n * 3)
+        const colors = new Float32Array(n * n * 3)
+        const counts = new Float32Array(n * n)
+        const cover = new Float32Array(n * n * 4)
+        const indices = new Uint32Array(cells * cells * 6)
+        const color = new THREE.Color()
+        const v = (ix: number, iz: number) => ix * n + iz
+        const point = (ix: number, iz: number) => [-this.half + ix * this.cell, this.heights[iz + ix * n], -this.half + iz * this.cell]
+        for (let ix = 0; ix < n; ix++) {
+            for (let iz = 0; iz < n; iz++) {
+                const [x, y, z] = point(ix, iz)
+                positions.set([x, y, z], v(ix, iz) * 3)
+                cover.set(coverOf(surfaceIndex[this.look[iz + ix * n]]), v(ix, iz) * 4)
+            }
+        }
+        const face = (a: [number, number], b: [number, number], c: [number, number], ix: number, iz: number, salt: number) => {
+            this.colorFor(point(...a), point(...b), point(...c), ix, iz, salt, color, false)
+            for (const [i, j] of [a, b, c]) {
+                const k = v(i, j)
+                colors[k * 3] += color.r
+                colors[k * 3 + 1] += color.g
+                colors[k * 3 + 2] += color.b
+                counts[k]++
+            }
+        }
+        let o = 0
+        for (let ix = 0; ix < cells; ix++) {
+            for (let iz = 0; iz < cells; iz++) {
+                face([ix, iz], [ix, iz + 1], [ix + 1, iz], ix, iz, 0)
+                face([ix + 1, iz + 1], [ix + 1, iz], [ix, iz + 1], ix, iz, 1)
+                indices.set([v(ix, iz), v(ix, iz + 1), v(ix + 1, iz), v(ix + 1, iz + 1), v(ix + 1, iz), v(ix, iz + 1)], o)
+                o += 6
+            }
+        }
+        for (let k = 0; k < n * n; k++) for (let c = 0; c < 3; c++) colors[k * 3 + c] /= Math.max(1, counts[k])
+        this.vertexColors = colors
+        this.vertexCovers = cover
+
+        const geometry = new THREE.BufferGeometry()
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+        geometry.setAttribute('cover', new THREE.BufferAttribute(cover, 4))
+        geometry.setIndex(new THREE.BufferAttribute(indices, 1))
+        geometry.computeVertexNormals()
+        geometry.computeBoundingSphere()
+        this.vertexNormals = geometry.getAttribute('normal').array as Float32Array
+        const mesh = new THREE.Mesh(geometry, groundMaterial())
+        mesh.name = 'terrain'
+        mesh.receiveShadow = true
+        return mesh
+    }
+
     private buildSkirt(): { skirt: THREE.Mesh; edgeHeight: number } {
         const cells = this.cells
         // Perimeter vertices, walked around the square
@@ -374,9 +570,9 @@ export class Terrain {
         return { skirt, edgeHeight }
     }
 
-    private colorFor(a: number[], b: number[], c: number[], ix: number, iz: number, salt: number, out: THREE.Color): void {
+    private colorFor(a: number[], b: number[], c: number[], ix: number, iz: number, salt: number, out: THREE.Color, grain = true): void {
         const n = this.cells + 1
-        const surface = surfaceIndex[this.surfaces[iz + ix * n]]
+        const surface = surfaceIndex[this.look[iz + ix * n]]
         const y = (a[1] + b[1] + c[1]) / 3
         // Face slope from the triangle normal
         const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2]
@@ -396,7 +592,7 @@ export class Terrain {
             out.copy(this.surfaceColor(surface))
         } else if (y > 9 && steep < 0.12) {
             out.copy(palette.mesaTop)
-        } else if (this.corridor[iz + ix * n]) {
+        } else if (this.corridor[iz + ix * n] && !TRAIL) {
             out.copy(surface === 'sand' ? palette.sand : palette.hardpan)
             if (steep > 0.18) out.lerp(palette.rock, 0.5)
         } else {
@@ -421,8 +617,7 @@ export class Terrain {
             }
         }
         // Per-facet grain keeps the low-poly look alive
-        const grain = 1 + (hashCell(ix, iz, salt, this.seed) - 0.5) * 0.07
-        out.multiplyScalar(grain)
+        if (grain) out.multiplyScalar(1 + (hashCell(ix, iz, salt, this.seed) - 0.5) * 0.07)
     }
 
     /** The flat colour a ground cover reads as. */
@@ -442,6 +637,105 @@ export class Terrain {
             case 'asphalt':
                 return palette.basalt
         }
+    }
+
+    /**
+     * The water for the water look (waterLook.ts): every terrain cell near the creek or pond whose
+     * ground dips under the water line, found by a flood fill from the creek, on the ground's own
+     * vertices and triangle split, so the shoreline falls exactly where the water meets the ground
+     * (fords included). Each vertex carries the water's depth there and its flow.
+     */
+    private buildWaterLook(creek: WaterwayDef): THREE.Mesh {
+        const n = this.cells + 1
+        const ground = (ix: number, iz: number) => this.heights[iz + ix * n]
+        const line = densify(creek.points, 1)
+        const pond = creek.pond
+        const nearest = (x: number, z: number) => {
+            let best = 0
+            let distance = Infinity
+            line.forEach(([lx, lz], i) => {
+                const d = Math.hypot(x - lx, z - lz)
+                if (d < distance) [best, distance] = [i, d]
+            })
+            const [ax, az] = line[Math.max(0, best - 1)]
+            const [bx, bz] = line[Math.min(line.length - 1, best + 1)]
+            const length = Math.hypot(bx - ax, bz - az) || 1
+            return { distance, tx: (bx - ax) / length, tz: (bz - az) / length }
+        }
+        const centre = (i: number) => -this.half + (i + 0.5) * this.cell
+        const inPond = (x: number, z: number, margin: number) => !!pond && Math.hypot(x - pond.x, z - pond.z) < pond.radius + margin
+        const wet = (ix: number, iz: number) =>
+            ix >= 0 && iz >= 0 && ix < this.cells && iz < this.cells &&
+            Math.min(ground(ix, iz), ground(ix + 1, iz), ground(ix, iz + 1), ground(ix + 1, iz + 1)) < creek.level &&
+            (inPond(centre(ix), centre(iz), 10) || nearest(centre(ix), centre(iz)).distance < creek.width / 2 + 14)
+
+        const seen = new Set<number>()
+        const cells: [number, number][] = []
+        const visit = (ix: number, iz: number) => {
+            if (seen.has(ix * n + iz)) return
+            seen.add(ix * n + iz)
+            if (wet(ix, iz)) cells.push([ix, iz])
+        }
+        const cellOf = (x: number, z: number) => [Math.floor((x + this.half) / this.cell), Math.floor((z + this.half) / this.cell)] as const
+        for (const [x, z] of line) visit(...cellOf(x, z))
+        if (pond) visit(...cellOf(pond.x, pond.z))
+        for (let q = 0; q < cells.length; q++) {
+            const [ix, iz] = cells[q]
+            visit(ix + 1, iz)
+            visit(ix - 1, iz)
+            visit(ix, iz + 1)
+            visit(ix, iz - 1)
+        }
+
+        const index = new Map<number, number>()
+        const positions: number[] = []
+        const normals: number[] = []
+        const depth: number[] = []
+        const flow: number[] = []
+        const steep: number[] = []
+        const at = (ix: number, iz: number) => ground(Math.max(0, Math.min(n - 1, ix)), Math.max(0, Math.min(n - 1, iz)))
+        const vertex = (ix: number, iz: number) => {
+            let i = index.get(ix * n + iz)
+            if (i !== undefined) return i
+            i = index.size
+            index.set(ix * n + iz, i)
+            const x = -this.half + ix * this.cell
+            const z = -this.half + iz * this.cell
+            positions.push(x, creek.level, z)
+            normals.push(0, 1, 0)
+            depth.push(creek.level - ground(ix, iz))
+            // How steep the bed is here (rise per metre): waves only roll in over gentle shelves
+            steep.push(Math.hypot(at(ix + 1, iz) - at(ix - 1, iz), at(ix, iz + 1) - at(ix, iz - 1)) / (2 * this.cell))
+            const hit = nearest(x, z)
+            if (inPond(x, z, 4) && hit.distance > creek.width / 2) {
+                // The pond turns slowly
+                const a = Math.atan2(z - pond!.z, x - pond!.x)
+                flow.push(-Math.sin(a) * 0.12, Math.cos(a) * 0.12)
+            } else {
+                const speed = 0.9 * Math.max(0.15, 1 - (hit.distance / (creek.width / 2 + 2)) ** 2)
+                flow.push(hit.tx * speed, hit.tz * speed)
+            }
+            return i
+        }
+        this.waterCells = new Uint8Array(this.cells * this.cells)
+        for (const [ix, iz] of cells) this.waterCells[ix * this.cells + iz] = 1
+        const indices: number[] = []
+        for (const [ix, iz] of cells) {
+            indices.push(vertex(ix, iz), vertex(ix, iz + 1), vertex(ix + 1, iz))
+            indices.push(vertex(ix + 1, iz + 1), vertex(ix + 1, iz), vertex(ix, iz + 1))
+        }
+        const geometry = new THREE.BufferGeometry()
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+        geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
+        geometry.setAttribute('depth', new THREE.Float32BufferAttribute(depth, 1))
+        geometry.setAttribute('flow', new THREE.Float32BufferAttribute(flow, 2))
+        geometry.setAttribute('steep', new THREE.Float32BufferAttribute(steep, 1))
+        geometry.setIndex(indices)
+        geometry.computeBoundingSphere()
+        const mesh = new THREE.Mesh(geometry, waterMaterial('#dfe8ec'))
+        mesh.name = 'water'
+        mesh.renderOrder = 1
+        return mesh
     }
 
     private buildWater(creek: WaterwayDef): THREE.Mesh {

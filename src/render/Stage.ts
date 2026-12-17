@@ -1,18 +1,33 @@
 import * as THREE from 'three/webgpu'
+import { lookPart, optIn } from '../core/flags'
 import type { EnvironmentDef } from '../world/map/types'
+import { DayCycle, TIME, type CycleHost } from './DayCycle'
+import { Look } from './Look'
+
+const { uniform } = THREE.TSL
 
 /** Renderer, scene, lights. WebGPU first; three falls back to WebGL2 automatically. */
-export class Stage {
+export class Stage implements CycleHost {
     readonly scene = new THREE.Scene()
     readonly camera = new THREE.PerspectiveCamera(40, 1, 0.1, 400)
     readonly sun = new THREE.DirectionalLight('#fff4e2', 2.6)
     readonly hemisphere = new THREE.HemisphereLight('#eef3ff', '#8a7a68', 1.4)
     readonly backend: 'WebGPU' | 'WebGL2'
     private fogBase = { near: 45, far: 140 }
+    /** The fog as uniforms, for a fog node of our own (Dust lays its haze in front of it). */
+    readonly fogColor = uniform(new THREE.Color('#d6dbe0'))
+    readonly fogNear = uniform(45)
+    readonly fogFar = uniform(140)
     private viewExtra = 0
     /** Direction from the car to the sun (shadow frustum follows the car). */
     private readonly sunOffset = new THREE.Vector3(12, 24, 8)
     private sky: THREE.Mesh | null = null
+    /** Each dome vertex's height (0 horizon → 1 zenith), to repaint its gradient. */
+    private skyHeights: Float32Array | null = null
+    /** Day and night (DayCycle): drives the lights, fog and sky; null keeps the map's own. */
+    cycle: DayCycle | null = null
+    /** The look pipeline (Look): post effects; null (?look=0, ?classic) draws the scene straight. */
+    look: Look | null = null
     /** Screen-space shift of the view centre, as a fraction of the viewport (+x = right, +y = up). */
     private readonly framing = { x: 0, y: 0, targetX: 0, targetY: 0 }
 
@@ -44,13 +59,17 @@ export class Stage {
     }
 
     static async create(container: HTMLElement): Promise<Stage> {
-        const renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance' })
+        // ?gpu: GPU timestamps (renderer.resolveTimestampsAsync), for the look bench; ?webgl: the
+        // WebGL 2 backend a browser without WebGPU gets, to check it
+        const renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance', trackTimestamp: optIn('gpu'), forceWebGL: optIn('webgl') })
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
         renderer.shadowMap.enabled = true
         renderer.shadowMap.type = THREE.PCFSoftShadowMap
         renderer.toneMapping = THREE.NeutralToneMapping
         await renderer.init()
-        return new Stage(renderer, container)
+        const stage = new Stage(renderer, container)
+        if (lookPart('look')) stage.look = new Look(renderer, stage.scene, stage.camera)
+        return stage
     }
 
     /** Sky dome, fog and lights for an open map. */
@@ -77,17 +96,10 @@ export class Stage {
         // Gradient dome (vertex colours, unlit, no fog) — horizon colour equals the fog's
         this.sky?.removeFromParent()
         const geometry = new THREE.SphereGeometry(1200, 32, 16)
-        const top = new THREE.Color(environment.skyTop)
-        const horizon = new THREE.Color(environment.skyHorizon)
         const position = geometry.getAttribute('position')
-        const colors = new Float32Array(position.count * 3)
-        const color = new THREE.Color()
-        for (let i = 0; i < position.count; i++) {
-            const t = Math.max(0, position.getY(i) / 1200)
-            color.copy(fog).lerp(horizon, Math.min(1, t * 6)).lerp(top, Math.pow(Math.max(0, (t - 0.08) / 0.92), 0.6))
-            colors.set([color.r, color.g, color.b], i * 3)
-        }
-        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+        this.skyHeights = new Float32Array(position.count)
+        for (let i = 0; i < position.count; i++) this.skyHeights[i] = Math.max(0, position.getY(i) / 1200)
+        geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(position.count * 3), 3))
         const material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })
         this.sky = new THREE.Mesh(geometry, material)
         this.sky.name = 'sky'
@@ -106,6 +118,47 @@ export class Stage {
             this.sky.add(disc)
         }
         this.scene.add(this.sky)
+        this.paintSky(new THREE.Color(environment.skyHorizon), new THREE.Color(environment.skyTop))
+
+        this.cycle?.dispose()
+        this.cycle = TIME && environment.cycle !== false ? new DayCycle(this, environment, TIME) : null
+    }
+
+    get skyDome(): THREE.Mesh | null {
+        return this.sky
+    }
+
+    /** The dome's gradient: the fog's colour at the horizon line, `horizon` just above, `top` overhead. */
+    paintSky(horizon: THREE.Color, top: THREE.Color): void {
+        const heights = this.skyHeights
+        const fog = this.scene.fog
+        if (!this.sky || !heights || !(fog instanceof THREE.Fog)) return
+        const attribute = this.sky.geometry.getAttribute('color') as THREE.BufferAttribute
+        const colors = attribute.array as Float32Array
+        const color = new THREE.Color()
+        for (let i = 0; i < heights.length; i++) {
+            const t = heights[i]
+            color.copy(fog.color).lerp(horizon, Math.min(1, t * 6)).lerp(top, Math.pow(Math.max(0, (t - 0.08) / 0.92), 0.6))
+            colors[i * 3] = color.r
+            colors[i * 3 + 1] = color.g
+            colors[i * 3 + 2] = color.b
+        }
+        attribute.needsUpdate = true
+    }
+
+    /** Fog colour (the background's too) and distances, before the view's extra distance. */
+    setFog(color: THREE.Color, near: number, far: number): void {
+        const fog = this.scene.fog
+        if (!(fog instanceof THREE.Fog)) return
+        fog.color.copy(color)
+        if (this.scene.background instanceof THREE.Color) this.scene.background.copy(color)
+        this.fogBase = { near, far }
+        this.setViewDistance(this.viewExtra)
+    }
+
+    /** Where the sun (or the moon) shines from. */
+    setSunDirection(direction: THREE.Vector3): void {
+        this.sunOffset.copy(direction).normalize().multiplyScalar(40)
     }
 
     /**
@@ -119,6 +172,9 @@ export class Stage {
         if (fog instanceof THREE.Fog) {
             fog.near = this.fogBase.near + extra
             fog.far = this.fogBase.far + extra
+            this.fogColor.value.copy(fog.color)
+            this.fogNear.value = fog.near
+            this.fogFar.value = fog.far
         }
         const half = extra > 10 ? 30 : 18
         const shadow = this.sun.shadow.camera
@@ -127,6 +183,14 @@ export class Stage {
             shadow.right = shadow.top = half
             shadow.updateProjectionMatrix()
         }
+    }
+
+    /**
+     * Tilt-shift on or off (the look pipeline): on in the isometric view and the paddock, off in
+     * chase, where it blurs the road ahead. Rebuilds the post chain only when it changes.
+     */
+    setTilt(on: boolean): void {
+        if (this.look && this.look.options.tilt !== on) this.look.set({ tilt: on })
     }
 
     /** Keep the shadow frustum centered on the car instead of the whole map. */
@@ -175,6 +239,8 @@ export class Stage {
     }
 
     render(): void {
+        this.cycle?.update()
+        if (this.look) return this.look.render(this.sun.target.position)
         this.renderer.render(this.scene, this.camera)
     }
 }

@@ -2,6 +2,7 @@
 
 import type * as RapierModule from '@dimforge/rapier3d'
 import type { SurfaceId } from '../data/surfaces'
+import type { ReliefSample } from '../world/map/relief'
 
 export type Rapier = typeof RapierModule
 export type RigidBody = RapierModule.RigidBody
@@ -33,12 +34,18 @@ const GROUND_RAY_GROUPS = interactionGroups(0xffff, GROUP.static)
 /** Per-point surface lookup for colliders that cover many surfaces (terrain). */
 export type SurfaceSampler = (x: number, z: number) => SurfaceId
 
+/** The road's relief under a point (?relief, world/map/relief.ts); `state` keeps a search hint. */
+export type ReliefSampler = (x: number, z: number, state: { reliefHint: number }) => ReliefSample | null
+
 export class Physics {
     readonly world: RapierModule.World
     private readonly eventQueue: RapierModule.EventQueue
     private readonly surfaceByCollider = new Map<number, SurfaceId>()
     private readonly samplerByCollider = new Map<number, SurfaceSampler>()
     private readonly ground: RigidBody
+    /** The road's relief (?relief), felt by wheels on the colliders marked with `markRelief`. */
+    relief: ReliefSampler | null = null
+    private readonly reliefColliders = new Set<number>()
 
     static async create(): Promise<Physics> {
         // The wasm build initialises itself on import (vite-plugin-wasm).
@@ -108,6 +115,17 @@ export class Physics {
         const sampler = this.samplerByCollider.get(collider.handle)
         if (sampler) return sampler(point.x, point.z)
         return this.surfaceByCollider.get(collider.handle) ?? 'asphalt'
+    }
+
+    /** Wheels on this collider feel the road's relief. */
+    markRelief(collider: Collider): void {
+        this.reliefColliders.add(collider.handle)
+    }
+
+    /** The relief under a wheel on `collider`, or null (off the road, or no relief). */
+    reliefAt(collider: Collider | null, point: { x: number; z: number }, state: { reliefHint: number }): ReliefSample | null {
+        if (!this.relief || !collider || !this.reliefColliders.has(collider.handle)) return null
+        return this.relief(point.x, point.z, state)
     }
 
     step(dt: number): void {

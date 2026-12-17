@@ -24,6 +24,7 @@ import { VehiclePhysics, type VehicleControls } from './physics/VehiclePhysics'
 import { bestLap, COOL_DOWN_SPEED, Race } from './race/Race'
 import { Standings } from './race/Standings'
 import { FollowCamera } from './render/FollowCamera'
+import { TIME } from './render/DayCycle'
 import { Stage } from './render/Stage'
 import { Builder, engineCategories, type Category, type LapOption } from './ui/Builder'
 import { Curtain } from './ui/Curtain'
@@ -455,6 +456,8 @@ async function start() {
         standings?.reset()
         if (!world || !race) return place(PROVING_SPAWN)
         race.reset()
+        world.track.marks?.clear(stage.renderer)
+        world.dust?.clear()
         place(world.gridPose(0))
     }
     /** After a wreck: back on the road where it happened (the race's respawn point on a lap). */
@@ -531,6 +534,7 @@ async function start() {
         standings?.reset()
         world?.scenery.setStartLights(0)
         place(garagePose())
+        stage.setTilt(true)
         const out = { x: Math.cos(paddock.yaw), z: -Math.sin(paddock.yaw) }
         camera.chase = false
         camera.iso = null
@@ -568,6 +572,7 @@ async function start() {
             camera.radius = world ? CHASE_RADIUS : 11
         }
         stage.setViewDistance(iso ? ISO.radius - CHASE_RADIUS : 0)
+        stage.setTilt(iso)
     }
 
     /** Out of the tent: onto the grid (a lap) or the proving start tile. */
@@ -614,6 +619,7 @@ async function start() {
         if (name === 'respawn') return respawn()
         if (name === 'mute') return hud.notice(combat.sfx.toggleMute() ? 'SOUND OFF' : 'SOUND ON')
         if (name === 'voices') return hud.notice(combat.sfx.toggleVoices() ? 'VOICES ON' : 'VOICES OFF')
+        if (name === 'time') return void hud.notice(stage.cycle ? stage.cycle.nextMode() : TIME ? 'TIME: FIXED HERE' : 'TIME: OFF')
         if (name === 'jump') return vehicle.upsideDownRatio > 0.3 ? vehicle.unflip() : void vehicle.jump()
 
         if (mode === 'garage') {
@@ -691,6 +697,8 @@ async function start() {
     ticker.on(Phase.vehiclePre, () => {
         turnTable(ticker.delta)
         vehicle.updatePrePhysics(controls(), ticker)
+        // The road's relief in the hands (?relief): washboard buzzes the light motor, holes thump
+        if (mode === 'drive' && vehicle.reliefRate) rumble.add(vehicle.reliefRate * 0.4, vehicle.reliefRate * 0.9)
         rivals?.updatePre(ticker, mode !== 'drive' || !!race?.holding, fighting())
     })
     ticker.on(Phase.physics, () => physics.step(ticker.deltaScaled))
@@ -706,6 +714,16 @@ async function start() {
         }
         if (mode === 'drive') race?.update(ticker.delta, vehicle.position, travel)
         rivals?.updatePost(ticker)
+        // ?dust: every car's wheels throw up the ground
+        if (world?.dust && mode === 'drive') {
+            world.dust.kick(vehicle, ticker.delta)
+            rivals?.list.forEach((rival) => world.dust?.kick(rival.vehicle, ticker.delta))
+        }
+        // ?trail: every car's tyres mark the road
+        if (world?.track.marks && mode === 'drive') {
+            world.track.marks.record(vehicle.wheels, vehicle.slide)
+            rivals?.list.forEach((rival) => world.track.marks?.record(rival.vehicle.wheels, rival.vehicle.slide))
+        }
         if (mode === 'drive' && world && race && standings) {
             standings.track(me.id, race.distance, ticker.elapsed)
             rivals?.list.forEach((rival) => standings.track(rival.combatant.id, rival.distance(world.track), ticker.elapsed))
@@ -739,7 +757,11 @@ async function start() {
         if (mode !== 'drive') return
         hud.update(ticker.delta, ticker.elapsed, ticker.scale, camera.theta)
     })
-    ticker.on(Phase.render, () => stage.render())
+    ticker.on(Phase.render, () => {
+        world?.track.marks?.flush(stage.renderer)
+        world?.dust?.update(ticker.delta, stage.camera)
+        stage.render()
+    })
 
     await stage.renderer.setAnimationLoop((time) => ticker.update(time))
     // A few frames in (the first ones compile the new world's shaders), lift the curtain

@@ -51,6 +51,13 @@ A build-your-car racing game, grown one validated slice at a time. Tyres, turbos
   - a **fast sweeper round a frozen basin**, with bare ice outside the exit;
   - a **dirt climb up the ridge** and a crest that floats you down onto the straight.
   - Normal gravity on the ground and **0.35 g in the air**. See [docs/MAP_ENGINE.md](docs/MAP_ENGINE.md#moon-rift-run).
+- **Slice 12:** **the look**: the low-poly world made to feel lived in, without chasing realism and while staying cheap in a browser. It is on by default; `?classic` brings back the look before it. See [The look](#the-look).
+  - **Ground:** the terrain is smooth and carries procedural detail (pebbles, grit, wind ripples on sand, cloud shadows), from noise baked once into a texture.
+  - **Trails:** off the tarmac the road is a trail worn into the ground, not a ribbon laid on it. Its edges wander, its wheel lines are ruts, and its relief (washboard, holes) is felt by the wheels and in the pad. Every car leaves tyre marks that last the race. Nature stands in it: a cactus, an outcrop the road splits round. A kicker on natural ground is an earth mound. Tarmac keeps its precise shape.
+  - **Water:** the creek has depth: it darkens as it deepens, waves run in to the shore, and the banks are wet. A car through the ford throws spray and leaves a foam wake.
+  - **Day and night** follow the system's light or dark mode. H steps through the system, the local hour, day, dusk, night and dawn, and remembers the pick. At night every car has headlights. Mars and the Moon keep their own skies.
+  - **Dust:** loose ground thrown up by the wheels hangs in the air and drifts, so behind a pack the road is hard to see.
+  - **Post:** bloom, a tilt-shift in the isometric view and the paddock, a colour grade, FXAA.
 
 - **Rendering:** Three.js WebGPU (falls back to WebGL2).
 - **Physics:** Rapier raycast vehicle. The handling is ported from [folio-2025](https://github.com/brunosimon/folio-2025) by Bruno Simon (MIT, see `THIRD_PARTY_NOTICES.md`).
@@ -61,7 +68,9 @@ A build-your-car racing game, grown one validated slice at a time. Tyres, turbos
 pnpm install
 pnpm dev            # http://localhost:5173   (?debug tweak panel, ?map=mars|moon|redMesa a lap without saving it (the garage's LAP step picks and remembers one), ?map=proving surface grid,
                     #  ?rivals=0 drive alone, ?rivals=<car|name,…> pick them, ?peace weapons silent, ?mute,
-                    #  ?view=chase|iso road camera, ?fps frame stats, ?ui=kit the HUD kit on a bench)
+                    #  ?view=chase|iso road camera, ?fps frame stats, ?ui=kit the HUD kit on a bench,
+                    #  ?classic the look before slice 12, ?time=day|dusk|night|dawn|clock|cycle, ?ao contact shadows,
+                    #  ?ground=0 ?trail=0 ?dust=0 ?look=0 one part of the look off, ?webgl the WebGL 2 fallback)
 pnpm build          # typecheck + production build
 pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 ```
@@ -84,6 +93,8 @@ pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 | Fire rockets (hold: tube after tube) | E or K | R1 (RB) |
 | Drop a bomb | Q or L | L1 (LB) |
 | Mute | M | |
+| Voice reactions off / on (remembered) | N | |
+| Time of day: system → local hour → day → dusk → night → dawn (remembered) | H | |
 | Next car | V, or ‹ › in the paddock header | |
 | Respawn (at the last checkpoint on a lap; in the tent, back on the deck) | R | Create (View) |
 | Start the lights / restart from the grid | Enter (or throttle at the grid) | Options (Menu) |
@@ -271,6 +282,22 @@ Each callout shows on the pod's message line for 2.6 s and plays a sound:
 
 M mutes all of it.
 
+## The look
+
+Slice 12 keeps the low-poly shapes and works on the ground, the light and the air, so the world reads as one place. Each part has its own switch in the address (`src/core/flags.ts`). All are on by default; `?classic` turns them all off, `?ground=0` (or `trail`, `relief`, `dust`, `look`, `time`) turns one off, and under `?classic` a bare `?trail` (and so on) turns one back on.
+
+- **Ground** (`groundLook.ts`, `groundNoise.ts`): the terrain is a smooth mesh with procedural detail. A noise texture baked once at load is 14–21× cheaper than computing noise per pixel. Sand gets wind ripples, dirt pebbles and grit, and cloud shadows drift over everything. Banks near water darken and shine where the waves reach.
+- **Trails** (`trail.ts`, `relief.ts`, `TrackMarks.ts`): off the tarmac the road is drawn as a mark on the terrain. Its colour blends into the ground's under it, its edges wander, and its wheel lines sit on ruts. The relief is physics too. Each wheel's mount drops by the height under it, the slope pushes the wheel, and the road's rise is added to the damper (Rapier's damper only sees the chassis). Tyre marks go into one texture laid along the lap. Islands (`TrackDef.islands`) put a cactus or an outcrop in the trail, and rivals pass them on the roomier side. Kickers on natural ground are earth mounds; tarmac keeps the built ramp.
+- **Water** (`waterLook.ts`): each vertex knows the depth under it. The water darkens and clears with depth, and waves travel in toward the shore where the bed shelves gently, each broken by its own noise.
+- **Day and night** (`DayCycle.ts`): keyframed palettes for the sun, the sky's fill, the fog and the sky dome, blended as the day turns. With no `?time` it follows the system's light or dark mode and turns through dusk or dawn when that flips. `?time=clock` follows the local hour, and `?time=day|dusk|night|dawn`, a number (0–1) or `cycle[:seconds]` hold or run it. The light never goes out: at night a high blue moon, stars, the fog pulled in, and glowing marker caps. A world whose sky paints its own sun and moons keeps its light (`environment.cycle: false`: Mars, the Moon).
+- **Headlights** (`CarLamps.ts`): every car gets a spot lamp, lenses and a soft beam that the air shows only as much as it is thick.
+- **Dust** (`Dust.ts`): one pool of instanced puffs is thrown up by wheels on loose ground, lit by the sun, the sky and the lamps, with soft edges against the depth. Each puff adds to a haze grid that drifts with the wind and settles over about 30 s. The fog reads that haze along the view ray, so a pack ahead hides the road. Its cap of 0.8 keeps the ground showing. The same pool throws spray and foam in the ford and mud flecks.
+- **Post** (`Look.ts`): one scene pass, then bloom (only what's brighter than white), a tilt-shift in the isometric view and the paddock, a colour grade and FXAA. Contact shadows (GTAO) cost the most, so they wait for `?ao`. From the console: `rcng.stage.look.set({ bloom: false })`.
+
+**Cost.** Measured on the development Mac with the canvas at 8.9 MP, at the start grid with four cars at night, the look takes about 2.5–3 ms of GPU a frame, and `?classic` about 4.5–5 ms. The classic look pays for 4× MSAA over the whole canvas; the look draws without it and smooths edges with FXAA. Each car's lamp costs about 0.17 ms at that size, and dust hanging in the air about 0.35 ms. The puffs and beams are within noise. On the CPU, the dust takes 0.1–0.3 ms a frame.
+
+The day cycle, the tyre marks and the shore waves follow ideas from [folio-2025](https://github.com/brunosimon/folio-2025) (credited in `THIRD_PARTY_NOTICES.md`); the code is our own.
+
 ## Asset pipeline
 
 The `art/` folder (Blender sources and references) is kept locally and isn't in the repo. The game only needs what it builds into `public/`.
@@ -297,14 +324,14 @@ Maps are data (`MapDef`). `World` builds the track spline and road, a heightfiel
 ## Layout
 
 ```
-src/core       ticker (folio timing), inputs (keys + pads), rumble, emitter, maths
+src/core       ticker (folio timing), inputs (keys + pads), rumble, emitter, maths, flags (the look's switches)
 src/physics    Rapier world + surfaces, VehiclePhysics (folio PhysicsVehicle port)
-src/vehicle    Player (input → controls), VehicleVisual (+ hood), SuspensionRig, PartsVisual (engine + turbo in the bay), Plumbing (headers, pipes, tips), fitCheck (dev), Livery (runtime repaint), asset loading, placeholders
-src/world      World (map engine entry), Tent (the paddock), noise, TestTrack (?map=proving)
-src/world/map  types (MapDef), Track, Terrain, Scenery
+src/vehicle    Player (input → controls), VehicleVisual (+ hood), CarLamps (headlights), SuspensionRig, PartsVisual (engine + turbo in the bay), Plumbing (headers, pipes, tips), fitCheck (dev), Livery (runtime repaint), asset loading, placeholders
+src/world      World (map engine entry), Tent (the paddock), Dust (puffs, spray, foam and the haze they leave), noise, TestTrack (?map=proving)
+src/world/map  types (MapDef), Track, Terrain, Scenery; the look: groundLook + groundNoise (terrain detail, wet banks), trail, relief, TrackMarks (tyre marks), waterLook
 src/world/maps index (the lap registry), laps (each lap's outline, length and mix for the garage, without building it), redMesa — the first lap, mars — Mars Crater Run, moon — Moon Rift Run
 src/race       Race — gates, laps, sectors, best lap; Standings — every car's progress, the running order, time gaps; PaceNotes — the lap as rally calls
-src/render     Stage (WebGPU renderer, lights, shadows, sky), FollowCamera (isometric, chase, showroom, shake)
+src/render     Stage (WebGPU renderer, lights, shadows, sky), FollowCamera (isometric, chase, showroom, shake), Look (post), DayCycle (day and night), air (lamps and dust, shared), soft (soft particle edges)
 src/combat     Combat (weapons, rounds, bombs, blasts, damage, wrecks), Combatant, ArmsVisual (the arsenal on a car), Rivals (AI cars), Fx (tracers, smoke, sparks, folio fireballs), Sfx (WebAudio), Announcer (kill callouts)
 src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the engine hum, whine and tyre synth, on the audio thread), hall (the reverb)
 src/ui/kit     the dash kit: tokens.css (grid, radii, type, depth), skins (per car, with its pod palette), Sheet (SVG at 1:1), Eye, Tach, Pixels, ModeSwitch, Cells, CountWindow, icons, housings
@@ -325,5 +352,5 @@ art/           refs, palette, Blender build scripts (cars, rig, tyres, engines, 
 - **Engine launch runs.** Re-measure standing starts per family, and tune the block, cam and intake multipliers against them.
 - **More cars,** each one through the same Paper → NB3 → Blender → glTF loop. Safari 02 took one concept and four turnaround generations.
 - **Liveries.** Done as runtime palette repaints. Next: rim colour (the shared tyre material) and decals.
-- **Maps.** Blender- and Paper-authored tracks, a splat-texture terrain material, tyre trails, dust and splash, more biomes, ghosts (see `docs/MAP_ENGINE.md`).
+- **Maps.** Blender- and Paper-authored tracks, trails on Mars and the Moon, more biomes, ghosts (see `docs/MAP_ENGINE.md`).
 - **Lore.** Track and car cards on the Paper board, which becomes the in-game codex.

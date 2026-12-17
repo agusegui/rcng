@@ -23,6 +23,8 @@ import type { Ticker } from '../core/Ticker'
 import type { EngineBuild } from '../data/engines'
 import type { TurboSpec } from '../data/parts'
 import type { VehicleControls, VehiclePhysics } from '../physics/VehiclePhysics'
+import { TIME } from '../render/DayCycle'
+import { CarLamps } from './CarLamps'
 import { PartsVisual } from './PartsVisual'
 import { SuspensionRig } from './SuspensionRig'
 import { TurboFlame, TurboWake } from './TurboFx'
@@ -63,6 +65,8 @@ export class VehicleVisual {
     private parts: PartsVisual | null = null
     private readonly flame: TurboFlame
     private readonly wake: TurboWake | null
+    /** With the day cycle: headlights, lenses and a beam (every car), on as the light goes. */
+    private readonly lamps: CarLamps | null = null
 
     /** `wake`: vortex trails behind it while boosted (the player's car). */
     constructor(scene: THREE.Scene, private readonly vehicle: VehiclePhysics, options: { wake?: boolean } = {}) {
@@ -71,6 +75,7 @@ export class VehicleVisual {
         this.flame = new TurboFlame(vehicle)
         this.root.add(this.flame.group)
         this.wake = options.wake ? new TurboWake(vehicle) : null
+        if (TIME) this.lamps = new CarLamps(this.root)
         if (this.wake) scene.add(this.wake.mesh)
 
         vehicle.wheels.forEach((wheel) => {
@@ -97,6 +102,7 @@ export class VehicleVisual {
         this.root.add(object)
         this.wake?.fit(object)
         this.rig = SuspensionRig.from(object)
+        this.lamps?.fit(object)
         this.hood = object.getObjectByName(`${this.vehicle.spec.id}_hood`) ?? null
         if (this.hood) this.hood.rotation.z = this.hoodAngle
 
@@ -127,6 +133,7 @@ export class VehicleVisual {
     }
 
     dispose(): void {
+        this.lamps?.dispose()
         this.flame.dispose()
         this.wake?.dispose()
         this.root.removeFromParent()
@@ -161,6 +168,7 @@ export class VehicleVisual {
         const travelSpec = vehicle.spec.wheels.visual
         this.root.position.copy(vehicle.position)
         this.root.quaternion.copy(vehicle.quaternion)
+        this.lamps?.update()
 
         // Steering eases toward the physics' angle (folio eased toward the input): in a slide the
         // fronts visibly self-steer toward the way the car is going (data/drift.ts)

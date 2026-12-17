@@ -76,6 +76,20 @@ export interface TrackDef {
     gaps?: GapDef[]
     /** Road colours per surface, over the desert defaults (Track.ts `roadColors`). */
     colors?: Partial<Record<SurfaceId, string>>
+    /** ?trail: stretches of the road with another surface (a mud hole in the dirt), metres from the start line. */
+    patches?: { at: number; length: number; surface: SurfaceId }[]
+    /** ?trail: nature standing in the trail (a rock outcrop, a cactus): the road splits round it. */
+    islands?: IslandDef[]
+}
+
+export interface IslandDef {
+    /** Metres from the start line. */
+    distance: number
+    /** Metres right of the centre line. */
+    lateral: number
+    /** How much room it takes (m): cars keep this far from its centre. */
+    radius: number
+    kind: 'outcrop' | 'saguaro' | 'barrel'
 }
 
 export interface MesaDef {
@@ -184,6 +198,11 @@ export interface EnvironmentDef {
     hemisphere: { sky: string; ground: string; intensity: number }
     /** Flat discs on the sky dome (a far sun, moons), by direction from the ground. */
     bodies?: { direction: [number, number, number]; size: number; color: string }[]
+    /**
+     * Whether the day turns here (render/DayCycle: system theme, clock, H). Default true; false keeps
+     * this sky's own light, as on a world whose sun and moons are painted on its sky (`bodies`).
+     */
+    cycle?: boolean
 }
 
 export interface SceneryDef {
@@ -200,6 +219,8 @@ export interface SceneryDef {
     grandstand?: boolean
     /** Props from a Blender kit (/models/worlds/<kit>.glb), instanced. */
     kit?: KitDef
+    /** ?trail: the props the trails bring (art/worlds/build_desert.py), in place of `kit` and the procedural cacti. */
+    trailKit?: KitDef
 }
 
 /**
@@ -209,7 +230,8 @@ export interface SceneryDef {
  */
 export interface KitDef {
     url: string
-    scatter?: { prop: string; count: number; clearance: number; scale: [number, number]; near?: { x: number; z: number; radius: number }; collide?: boolean }[]
+    /** `along`: only within that many metres past `clearance` from the road edge, so nature lines the route */
+    scatter?: { prop: string; count: number; clearance: number; scale: [number, number]; near?: { x: number; z: number; radius: number }; along?: number; collide?: boolean }[]
     at?: { prop: string; x: number; z: number; yaw: number; scale?: number; collide?: boolean }[]
 }
 

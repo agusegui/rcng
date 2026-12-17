@@ -157,6 +157,7 @@ export const moon: MapDef = {
             { direction: [0.45, 0.55, 0.5], size: 16, color: '#ffffff' }, // the sun
             { direction: [-0.55, 0.35, -0.75], size: 46, color: '#4f86d9' }, // Earth
         ],
+        cycle: false, // the sun and the Earth are painted on the sky: no day turning under them
     },
     scenery: {
         rocks: 260,

@@ -197,7 +197,20 @@ export class Rival {
             return ahead < 45 || inside
         })
         if (kicker) this.laneTarget = 0
-        this.lane += (this.laneTarget - this.lane) * Math.min(1, dt * (kicker ? 2.5 : 0.6))
+        // Nature standing in the trail (?trail islands): pass it on the roomier side
+        let avoiding = false
+        for (const island of track.islands) {
+            const ahead = (island.distance - sample.distance + track.length) % track.length
+            if (ahead > 40 && ahead < track.length - 4) continue
+            const clear = island.radius + 1.7
+            if (Math.abs(this.laneTarget - island.lateral) >= clear) continue
+            const edge = sample.width / 2 - 1.2
+            const left = island.lateral - clear
+            const right = island.lateral + clear
+            this.laneTarget = left + edge >= edge - right ? Math.max(-edge, left) : Math.min(edge, right)
+            avoiding = true
+        }
+        this.lane += (this.laneTarget - this.lane) * Math.min(1, dt * (kicker || avoiding ? 2.5 : 0.6))
 
         const speed = v.speed
         const look = clamp(6 + speed * 0.5, 6, 24)

@@ -193,8 +193,8 @@ On maps, `FollowCamera.chase` lazily swings the azimuth behind the direction of 
 
 1. **Authoring from Blender.** Read `ref_track_*` empties (or a curve) and `ref_prop_*` instances from a glb with folio-style conventions, so a map can be blocked out visually. `MapDef` stays the runtime format; Blender becomes one way to produce it.
 2. **Tracks drawn in Paper.** A track sketch on the RCNG board, exported as a path, becomes control points (x/z from the path; y, width and surface from labelled stops). The lore and the track card share one source.
-3. **Surface splat texture.** Move the terrain surface map into a data texture (folio's approach) for a TSL terrain material: tire trails, wet mud darkening and dust masks then come from the same texture the physics samples.
-4. **Trails and particles.** Tire marks into a render target (folio), dust on sand and dirt, splash at the ford, all keyed to the wheel's surface.
-5. **More maps.** Night lighting, and point-to-point stages that reuse `Track` without `closed`. (The lap picker is done: the garage's LAP step.)
+3. **Surface splat texture.** Move the terrain surface map into a data texture (folio's approach), so the ground's look and the physics read one texture. (Slice 12 gave the terrain a TSL material with baked noise, the trails, tyre marks, dust, spray and wet banks; see the README's [The look](../README.md#the-look).)
+4. **Trails on Mars and the Moon.** Their natural roads are still ribbons; islands and mounds need a pass per world, and their dust colours a tune.
+5. **More maps.** Point-to-point stages that reuse `Track` without `closed`. (Night is done: the day cycle.) (The lap picker is done: the garage's LAP step.)
 6. **Ghost and leaderboard.** Record `{t, position, quaternion}` at 10 Hz on best laps and replay a translucent buggy.
 7. **Draw calls.** Merge the 31 suspension-rig parts into one `BatchedMesh` per car, and the race furniture into the scenery instancing.

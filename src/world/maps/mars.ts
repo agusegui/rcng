@@ -141,6 +141,7 @@ export const mars: MapDef = {
             { direction: [0.55, 0.32, -0.75], size: 30, color: '#d9cdc0' },
             { direction: [0.12, 0.45, -0.88], size: 14, color: '#e8ded2' },
         ],
+        cycle: false, // the sun and both moons are painted on the sky: no day turning under them
     },
     scenery: {
         rocks: 300,

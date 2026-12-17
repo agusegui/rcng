@@ -32,6 +32,7 @@ export type ActionName =
     | 'dropBomb'
     | 'mute'
     | 'voices'
+    | 'time'
     | 'accept'
 
 /** What the driver last touched. The HUD draws its key caps, or the pad's own buttons. */
@@ -79,6 +80,8 @@ const bindings: Record<ActionName, Binding> = {
     dropBomb: { keys: ['KeyQ', 'KeyL'], buttons: [4] },
     mute: { keys: ['KeyM'] },
     voices: { keys: ['KeyN'] },
+    // The time of day (DayCycle): system → clock → day → dusk → night → dawn
+    time: { keys: ['KeyH'] },
     // ✕ / A: the paddock's go (it's the gun on the road). Enter already does this on keys.
     accept: { keys: [], buttons: [0] },
 }

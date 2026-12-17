@@ -9,9 +9,15 @@
 
 import * as THREE from 'three/webgpu'
 import type { SurfaceId } from '../../data/surfaces'
+import { lookPart } from '../../core/flags'
 import type { Physics } from '../../physics/Physics'
 import { valueNoise } from '../noise'
-import type { TrackDef } from './types'
+import { coverOf, groundMaterial } from './groundLook'
+import { reliefFade, reliefHeight, reliefShape, reliefWeights, tap, type ReliefSample, type ReliefWeights } from './relief'
+import type { Terrain } from './Terrain'
+import { TrackMarks } from './TrackMarks'
+import { APRON, natural, TRAIL, trailMaterial } from './trail'
+import type { IslandDef, TrackDef } from './types'
 
 export interface TrackSample {
     position: THREE.Vector3
@@ -80,6 +86,103 @@ const FLANK_BURY = 0.4
  * over the canyon it would leave a slot between the road edge and the rail.
  */
 const RAIL = { out: 0.35, height: 0.75, flare: 1.6, runIn: 5 }
+/** The road takes the ground's detail (core/flags: on unless ?ground=0 or ?classic); trails bring the relief. */
+const RELIEF = lookPart('relief') || TRAIL
+const GROUND = lookPart('ground') || RELIEF
+
+/** Something the track leaves for Scenery to place (?trail): a rock bedded in a natural kicker's flank. */
+export interface Dressing {
+    position: THREE.Vector3
+    size: number
+    yaw: number
+}
+
+/**
+ * ?trail: a trail's edge, past the collider's 0.45 m shoulder, slopes down over `run` metres to
+ * just above the terrain's corridor (which sits `sink` under the road), in the collider and the mesh.
+ */
+const TRAIL_EDGE = { run: 1.55 }
+
+/** A natural kicker (?trail): an earth mound, its lift (m) at u metres from `from`. */
+interface Mound {
+    from: number
+    span: number
+    lift: (u: number) => number
+    surface: SurfaceId
+}
+
+/** One grid of the trail's mesh being built (buildTrail). */
+class Grid {
+    readonly positions: number[] = []
+    readonly colors: number[] = []
+    readonly grounds: number[] = []
+    readonly covers: number[] = []
+    readonly groundCovers: number[] = []
+    readonly frame: number[] = []
+    readonly edges: number[] = []
+    readonly weights: number[] = []
+    readonly shapes: number[] = []
+    readonly index: number[] = []
+    /** Where the mesh fades into the terrain, the terrain's normal and how much to take it (0..1). */
+    readonly terrainNormals: number[] = []
+    readonly blend: number[] = []
+    get count(): number {
+        return this.positions.length / 3
+    }
+    /**
+     * Everything but the position (and the normals) goes in one interleaved buffer: WebGPU allows a
+     * pipeline 8 vertex buffers, and as separate attributes these would take 10.
+     */
+    geometry(): THREE.BufferGeometry {
+        const geometry = new THREE.BufferGeometry()
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3))
+        const fields: [string, number[], number][] = [
+            ['color', this.colors, 3],
+            ['ground', this.grounds, 3],
+            ['cover', this.covers, 4],
+            ['groundCover', this.groundCovers, 4],
+            ['track', this.frame, 2],
+            ['edge', this.edges, 1],
+            ['relief', this.weights, 4],
+            ['shape', this.shapes, 2],
+        ]
+        const stride = fields.reduce((sum, [, , size]) => sum + size, 0)
+        const data = new Float32Array(this.count * stride)
+        const buffer = new THREE.InterleavedBuffer(data, stride)
+        let offset = 0
+        for (const [name, values, size] of fields) {
+            for (let v = 0; v < this.count; v++) for (let k = 0; k < size; k++) data[v * stride + offset + k] = values[v * size + k]
+            geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(buffer, size, offset))
+            offset += size
+        }
+        geometry.setIndex(this.index)
+        geometry.computeVertexNormals()
+        // Shade like the terrain where it meets it: its own facets there would draw a line along the edge
+        const normals = geometry.getAttribute('normal') as THREE.BufferAttribute
+        const own = new THREE.Vector3()
+        const ground = new THREE.Vector3()
+        for (let v = 0; v < this.count; v++) {
+            const k = this.blend[v]
+            if (k <= 0) continue
+            own.fromBufferAttribute(normals, v)
+            ground.fromArray(this.terrainNormals, v * 3)
+            own.lerp(ground, k).normalize()
+            normals.setXYZ(v, own.x, own.y, own.z)
+        }
+        return geometry
+    }
+}
+
+/** A smooth maximum: max(a, b) with the corner rounded over about k. */
+function smax(a: number, b: number, k: number): number {
+    const h = Math.min(1, Math.max(0, 0.5 + (0.5 * (b - a)) / k))
+    return a + (b - a) * h + k * h * (1 - h)
+}
+
+const smooth01 = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
+    return t * t * (3 - 2 * t)
+}
 
 export class Track {
     readonly samples: TrackSample[]
@@ -99,8 +202,16 @@ export class Track {
     private readonly grid = new Map<number, number[]>()
     /** How high a kicker lifts the road at a sample (bridge rails rise with it). */
     private readonly kickerLift = new Map<number, number>()
+    /** Every car's tyre marks (?trail), in the track's own coordinates. */
+    readonly marks: TrackMarks | null
+    /** Rocks the natural kickers bed in their flanks (?trail), for Scenery. */
+    readonly dressing: Dressing[] = []
+    /** Natural obstacles in the trail (?trail): `TrackDef.islands`. */
+    readonly islands: IslandDef[]
+    /** The natural kickers (?trail): earth mounds the trail's mesh rises into. */
+    private readonly mounds: Mound[] = []
 
-    constructor(private readonly def: TrackDef, physics: Physics, seed: number) {
+    constructor(private readonly def: TrackDef, physics: Physics, private readonly seed: number) {
         this.group.name = 'track'
         const { samples, length, spacing, segmentDistances } = sampleTrack(def)
         this.samples = samples
@@ -109,13 +220,37 @@ export class Track {
         this.pointDistances = segmentDistances
         this.sectorStarts = def.sectors.map((sector, index) => (index === 0 ? 0 : segmentDistances[sector.fromPoint]))
         this.markBridges()
+        if (TRAIL) this.patch()
+        this.islands = TRAIL ? (def.islands ?? []).map((island) => ({ ...island })) : []
+        this.marks = TRAIL ? new TrackMarks(this) : null
         this.index()
         this.buildRoad(seed)
         this.buildKerbs()
         this.buildStartLine()
         this.buildColliders(physics)
+        if (RELIEF) physics.relief = (x, z, state) => this.reliefAt(x, z, state)
         this.buildKickers(physics)
         this.buildBridges(physics)
+    }
+
+    /**
+     * ?trail: the trail's meshes, once the terrain is built: their aprons ease down onto it and take
+     * its colour, and a natural kicker's flanks run down to it.
+     */
+    dress(terrain: Terrain, physics: Physics): void {
+        if (TRAIL) this.buildTrail(terrain, physics)
+    }
+
+    /** ?trail: mud holes and the like (`TrackDef.patches`): stretches of the road with another surface. */
+    private patch(): void {
+        for (const patch of this.def.patches ?? []) {
+            const first = this.indexAt(patch.at)
+            const count = Math.max(1, Math.round(patch.length / this.spacing))
+            for (let k = 0; k < count; k++) {
+                const sample = this.samples[(first + k) % this.samples.length]
+                if (!sample.gap && !sample.bridge) sample.surface = patch.surface
+            }
+        }
     }
 
     private markBridges(): void {
@@ -275,59 +410,416 @@ export class Track {
 
     // ------------------------------------------------------------------ meshes
 
-    private buildRoad(seed: number): void {
+    /** Each sample's road colour: its surface's, blended over ~7 m where it changes, with a grain along. */
+    private roadBases(seed: number): THREE.Color[] {
         const m = this.samples.length
         const palette = { ...roadColors, ...this.def.colors }
         const colors = this.samples.map((sample) => new THREE.Color(palette[sample.surface]))
-        // Soften surface changes over ~7 m
-        const blended = colors.map((_, i) => {
+        return colors.map((_, i) => {
             const c = new THREE.Color(0, 0, 0)
-            for (let k = -2; k <= 2; k++) c.add(colors[(i + k + m) % m])
-            return c.multiplyScalar(1 / 5)
+            // ?trail: tarmac and trail meet at a clean edge, without the blend's brown band
+            const kind = (k: number) => natural(this.samples[(k + m) % m].surface)
+            for (let k = -2; k <= 2; k++) c.add(colors[(TRAIL && kind(i + k) !== kind(i) ? i : i + k + m) % m])
+            const grain = 1 + (valueNoise(this.samples[i].distance * 0.35, 3.1, seed) - 0.5) * (this.samples[i].surface === 'asphalt' ? 0.06 : 0.16)
+            return c.multiplyScalar(grain / 5)
         })
+    }
 
+    private buildRoad(seed: number): void {
+        const m = this.samples.length
         const positions: number[] = []
         const vertexColors: number[] = []
+        const cover: number[] = []
+        const frame: number[] = []
+        let surface: [number, number, number, number] = [0, 1, 0, 0]
         const line = new THREE.Color('#efe9dc')
-        const push = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, color: THREE.Color) => {
+        const push = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, color: THREE.Color, ...at: number[]) => {
             positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z)
-            for (let k = 0; k < 3; k++) vertexColors.push(color.r, color.g, color.b)
+            frame.push(...at)
+            for (let k = 0; k < 3; k++) {
+                vertexColors.push(color.r, color.g, color.b)
+                cover.push(...surface)
+            }
         }
 
-        const section = (sample: TrackSample) => {
+        const across = (sample: TrackSample) => {
             const half = sample.width / 2
-            return [
-                this.point(sample, -half - 0.35, -0.6),
-                this.point(sample, -half),
-                this.point(sample, -half + 0.32),
-                this.point(sample, half - 0.32),
-                this.point(sample, half),
-                this.point(sample, half + 0.35, -0.6),
-            ]
+            return [-half - 0.35, -half, -half + 0.32, half - 0.32, half, half + 0.35]
         }
+        const section = (sample: TrackSample) => across(sample).map((l, j) => this.point(sample, l, j === 0 || j === 5 ? -0.6 : 0))
 
+        // ?relief: where the road has relief, a finer shaped grid (buildRelief) takes the middle quad's place;
+        // ?trail: the road off the tarmac is a trail instead (buildTrail, once the terrain is there)
+        const bases = this.roadBases(seed)
         let previous = section(this.samples[0])
         for (let i = 0; i < m; i++) {
             const sample = this.samples[i]
-            const next = section(this.samples[(i + 1) % m])
-            if (sample.gap || this.samples[(i + 1) % m].gap) {
+            const following = this.samples[(i + 1) % m]
+            const next = section(following)
+            if (sample.gap || following.gap || this.trail(i)) {
                 previous = next
                 continue
             }
             const asphalt = sample.surface === 'asphalt'
-            const grain = 1 + (valueNoise(sample.distance * 0.35, 3.1, seed) - 0.5) * (asphalt ? 0.06 : 0.16)
-            const base = blended[i].clone().multiplyScalar(grain)
+            surface = coverOf(sample.surface)
+            const base = bases[i]
             const berm = base.clone().multiplyScalar(0.86)
             const skirt = base.clone().multiplyScalar(0.62)
             const quadColors = [skirt, asphalt ? line : berm, base, asphalt ? line : berm, skirt]
+            // (s, l) of each corner, for the tyre marks (?trail)
+            const s0 = sample.distance
+            const s1 = i + 1 === m ? this.length : following.distance
+            const l0 = across(sample)
+            const l1 = across(following)
             for (let j = 0; j < 5; j++) {
+                if (j === 2 && this.shaped(i)) continue
                 // (right × forward) = +Y: counter-clockwise seen from above
-                push(previous[j], next[j + 1], next[j], quadColors[j])
-                push(previous[j], previous[j + 1], next[j + 1], quadColors[j])
+                push(previous[j], next[j + 1], next[j], quadColors[j], s0, l0[j], s1, l1[j + 1], s1, l1[j])
+                push(previous[j], previous[j + 1], next[j + 1], quadColors[j], s0, l0[j], s0, l0[j + 1], s1, l1[j + 1])
             }
             previous = next
         }
-        this.group.add(this.mesh(positions, vertexColors, 'road'))
+        const road = this.mesh(positions, vertexColors, 'road', false, GROUND ? cover : undefined)
+        if (this.marks) {
+            road.geometry.setAttribute('track', new THREE.Float32BufferAttribute(frame, 2))
+            road.material = groundMaterial({ side: THREE.DoubleSide, marks: this.marks })
+        }
+        this.group.add(road)
+        if (RELIEF && !TRAIL) this.buildRelief(bases)
+    }
+
+    /**
+     * ?trail: where a trail's edge shows at `s` on one side (m from the centre line), as trailMaterial
+     * draws it (the same noise, read on the CPU): Scenery lines it with stones and grass.
+     */
+    trailEdge(s: number, side: number): number {
+        const sample = this.samples[this.indexAt(s)]
+        const right = side > 0
+        return sample.width / 2 + (tap(s / 17, right ? 0.77 : 0.27, 0) - 0.5) * 1.8 + (tap(s / 4.5, right ? 0.93 : 0.41, 3) - 0.5) * 0.7
+    }
+
+    /** ?trail: whether `s` is on a trail (natural ground, off bridges), so Scenery can dress it. */
+    onTrail(s: number): boolean {
+        return this.trail(this.indexAt(s))
+    }
+
+    /** ?trail: how far a trail's edge comes down by its foot (m): to 2 cm over the terrain's corridor. */
+    private trailDrop(sample: TrackSample): number {
+        return Math.max(0.02, sample.sink - 0.02)
+    }
+
+    /** ?trail: whether the road between sample `i` and the next is a trail (natural ground, off any bridge). */
+    private trail(i: number): boolean {
+        if (!TRAIL) return false
+        const a = this.samples[i]
+        const b = this.samples[(i + 1) % this.samples.length]
+        return !a.gap && !b.gap && !a.bridge && !b.bridge && (natural(a.surface) || natural(b.surface))
+    }
+
+    /** Whether the road between sample `i` and the next has relief (?relief): either end does. */
+    private shaped(i: number): boolean {
+        if (!RELIEF) return false
+        const has = (sample: TrackSample) => reliefWeights(sample.surface).some((v) => v > 0)
+        const a = this.samples[i]
+        const b = this.samples[(i + 1) % this.samples.length]
+        return !a.gap && !b.gap && (has(a) || has(b))
+    }
+
+    /**
+     * The middle of the road where it has relief (?relief): a grid every 0.5 m along and ~0.2 m
+     * across, raised and dented by the relief's coarse shape (all but the washboard, which the
+     * shader bumps in). Rows are shared along each run, the column count is the same for the whole
+     * lap, and the relief fades to nothing at the berms, so it meets the flat road without a crack.
+     * Physics doesn't see this mesh: the wheels read the same heights (reliefAt).
+     */
+    private buildRelief(bases: THREE.Color[]): void {
+        const m = this.samples.length
+        const ROWS = 3
+        const inset = 0.32
+        const columns = Math.ceil((Math.max(...this.samples.map((sample) => sample.width)) - 2 * inset) / 0.2)
+        const positions: number[] = []
+        const colors: number[] = []
+        const cover: number[] = []
+        const frame: number[] = []
+        const weights: number[] = []
+        const shapes: number[] = []
+        const index: number[] = []
+        const color = new THREE.Color()
+
+        const row = (i: number, u: number): number => {
+            const first = positions.length / 3
+            const a = this.samples[i]
+            const b = this.samples[(i + 1) % m]
+            const s = a.distance + ((i + 1 === m ? this.length : b.distance) - a.distance) * u
+            const half = a.width / 2 + (b.width / 2 - a.width / 2) * u
+            const wa = reliefWeights(a.surface)
+            const wb = reliefWeights(b.surface)
+            const w = wa.map((v, k) => v + (wb[k] - v) * u)
+            const ca = coverOf(a.surface)
+            const cb = coverOf(b.surface)
+            color.copy(bases[i]).lerp(bases[(i + 1) % m] ?? bases[i], u)
+            for (let c = 0; c <= columns; c++) {
+                const t = c / columns
+                const la = (a.width / 2 - inset) * (2 * t - 1)
+                const lb = (b.width / 2 - inset) * (2 * t - 1)
+                const l = la + (lb - la) * u
+                const p = this.point(a, la).lerp(this.point(b, lb), u)
+                const fade = reliefFade(l, half)
+                const wf = w.map((v) => v * fade) as ReliefWeights
+                const shape = reliefShape(s, l, wf)
+                positions.push(p.x, p.y + shape.height, p.z)
+                shapes.push(shape.height, shape.sunk)
+                colors.push(color.r, color.g, color.b)
+                cover.push(...ca.map((v, k) => v + (cb[k] - v) * u))
+                frame.push(s, l)
+                weights.push(...wf)
+            }
+            return first
+        }
+        // (right × forward) = +Y: counter-clockwise seen from above, as the road's quads
+        const stitch = (back: number, front: number) => {
+            for (let c = 0; c < columns; c++) index.push(back + c, front + c + 1, front + c, back + c, back + c + 1, front + c + 1)
+        }
+
+        let open = -1
+        for (let i = 0; i < m; i++) {
+            if (!this.shaped(i)) {
+                open = -1
+                continue
+            }
+            for (let k = 0; k < ROWS; k++) {
+                const next = row(i, k / ROWS)
+                if (open >= 0) stitch(open, next)
+                open = next
+            }
+            // Close the run where it ends (and at the lap's end: s runs on to `length` there)
+            if (i + 1 === m || !this.shaped(i + 1)) {
+                stitch(open, row(i, 1))
+                open = -1
+            }
+        }
+        if (!index.length) return
+
+        const geometry = new THREE.BufferGeometry()
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+        geometry.setAttribute('cover', new THREE.Float32BufferAttribute(cover, 4))
+        geometry.setAttribute('track', new THREE.Float32BufferAttribute(frame, 2))
+        geometry.setAttribute('relief', new THREE.Float32BufferAttribute(weights, 4))
+        geometry.setAttribute('shape', new THREE.Float32BufferAttribute(shapes, 2))
+        geometry.setIndex(index)
+        geometry.computeVertexNormals()
+        const mesh = new THREE.Mesh(geometry, groundMaterial({ side: THREE.DoubleSide, relief: true }))
+        mesh.name = 'relief'
+        mesh.receiveShadow = true
+        this.group.add(mesh)
+    }
+
+    /**
+     * ?trail: the trail, one grid per run of natural road. Across: the road and the collider's
+     * shoulders every ~0.2 m (as the relief's grid, with its ruts), then an apron of 12 columns a
+     * side that eases down onto the terrain and tucks its last edge under it. Each vertex carries
+     * the trail's colour and cover and the natural ground's under it (Terrain.colorAt / coverAt),
+     * and trailMaterial decides per pixel which shows: past the trail's wandering edge, the ground.
+     * A natural kicker is the same grid raised into an earth mound, in a mesh of its own that casts
+     * a shadow, and the mound's collider is that mesh.
+     */
+    private buildTrail(terrain: Terrain, physics: Physics): void {
+        const m = this.samples.length
+        const bases = this.roadBases(this.seed)
+        const INNER = Math.ceil((Math.max(...this.samples.map((sample) => sample.width)) + 0.9) / 0.2)
+        const OUTER = 12
+        const columns = INNER + 2 * OUTER
+        /** How much of the road's own colour a trail keeps over the ground it crosses. */
+        const keep: Record<SurfaceId, number> = { asphalt: 1, dirt: 0.6, sand: 0.4, mud: 0.9, snow: 0.35, ice: 0.7 }
+        const dirt = coverOf('dirt')
+        const trail = new Grid()
+        const mound = new Grid()
+        const ground = new THREE.Color()
+        const own = new THREE.Color()
+        const p = new THREE.Vector3()
+        const q = new THREE.Vector3()
+        const normal = new THREE.Vector3()
+
+        const row = (grid: Grid, i: number, u: number): number => {
+            const first = grid.count
+            const a = this.samples[i]
+            const b = this.samples[(i + 1) % m]
+            const s = a.distance + ((i + 1 === m ? this.length : b.distance) - a.distance) * u
+            const half = a.width / 2 + (b.width / 2 - a.width / 2) * u
+            const quiet = 1 - this.calm(s)
+            const wa = reliefWeights(a.surface)
+            const wb = reliefWeights(b.surface)
+            const w = wa.map((v, k) => (v + (wb[k] - v) * u) * quiet)
+            const ca = coverOf(a.surface)
+            const cb = coverOf(b.surface)
+            const cover = ca.map((v, k) => v + (cb[k] - v) * u)
+            const strength = keep[a.surface] + (keep[b.surface] - keep[a.surface]) * u
+            const base = bases[i].clone().lerp(bases[(i + 1) % m], u)
+            const lift = this.liftAt(s)
+            const drop = this.trailDrop(a) + (this.trailDrop(b) - this.trailDrop(a)) * u
+            // A mound's flanks run out as far as they need to reach the ground
+            const extent = Math.max(APRON, lift > 0 ? KICKER_SHOULDER + (lift + 0.35) * FLANK_RUN * 1.3 + 0.8 : 0) - 0.45
+            const across = (h: number, c: number) => {
+                if (c < OUTER) return -(h + 0.45 + extent * Math.pow((OUTER - c) / OUTER, 1.5))
+                if (c > OUTER + INNER) return h + 0.45 + extent * Math.pow((c - OUTER - INNER) / OUTER, 1.5)
+                return (h + 0.45) * ((2 * (c - OUTER)) / INNER - 1)
+            }
+            for (let c = 0; c <= columns; c++) {
+                const la = across(a.width / 2, c)
+                const lb = across(b.width / 2, c)
+                const l = la + (lb - la) * u
+                p.copy(this.point(a, la)).lerp(q.copy(this.point(b, lb)), u)
+                const road = p.y
+                const d = Math.abs(l) - half
+                const floor = terrain.heightAt(p.x, p.z)
+                // The road plane over the collider's width, its sloped edge (as the collider), then onto the ground
+                const foot = 0.45 + TRAIL_EDGE.run
+                let y = road
+                if (d > 0.45 && d <= foot) y = road - (drop * (d - 0.45)) / TRAIL_EDGE.run
+                else if (d > foot) y = road - drop + (floor - 0.025 - (road - drop)) * smooth01(foot, foot + 0.5, d)
+                let raised = 0
+                if (lift > 0) {
+                    // Flat deck to the shoulder, rolled over into a lumpy flank that wanders a little along
+                    const run = FLANK_RUN * (1 + (valueNoise(s * 0.3, l < 0 ? 2.7 : 7.9, this.seed) - 0.5) * 0.6)
+                    const x = d - KICKER_SHOULDER
+                    const r = 1.1
+                    const drop = x <= -r ? 0 : x >= r ? x / run : ((x + r) * (x + r)) / (4 * r * run)
+                    const flank = smooth01(-0.3, 1.2, x) * Math.min(1, lift / 0.6)
+                    // Gentle (±8 cm over ~3.5 m): steeper lumps stopped a slow car climbing out along the flank (ramp_bench)
+                    const lumps = (valueNoise(s * 0.28, l * 0.28 + 4.1, this.seed + 5) - 0.5) * 0.16 * flank
+                    // The hump rides on whichever is lower, the road or the ground beside it: on a crest
+                    // its flanks follow the hill down (measured from the road they ended in a 1.7 m wall
+                    // where the ground fell away), and in a cut they still run into the bank
+                    const hump = smax(0, lift - drop + lumps, 0.25)
+                    const top = smax(y, Math.min(y, road) + hump, 0.25)
+                    raised = smooth01(0.02, 0.3, top - y)
+                    y = top
+                }
+                // Past the edge's foot the mesh lies on the terrain and shades as it does; its last edge tucks under
+                const blend = (c === 0 || c === columns ? 1 : smooth01(foot - 0.2, foot + 0.5, d)) * (1 - raised)
+                if (c === 0 || c === columns) y = Math.min(y, floor - 0.12)
+                grid.blend.push(blend)
+                terrain.normalAt(p.x, p.z, normal)
+                grid.terrainNormals.push(normal.x, normal.y, normal.z)
+                const fade = reliefFade(l, half)
+                const wf = w.map((v) => v * fade) as ReliefWeights
+                const shape = wf.some((v) => v > 0) ? reliefShape(s, l, wf) : { height: 0, sunk: 0 }
+                grid.positions.push(p.x, y + shape.height, p.z)
+                grid.shapes.push(shape.height, shape.sunk)
+                grid.weights.push(...wf)
+                grid.frame.push(s, l)
+                grid.edges.push(half)
+                // The ground: the terrain's own, or the trail's earth heaped up on a mound's flanks
+                terrain.colorAt(p.x, p.z, ground).lerp(base, raised * 0.8)
+                const under = terrain.coverAt(p.x, p.z).map((v, k) => v + (dirt[k] - v) * raised)
+                own.copy(ground).lerp(base, strength)
+                grid.colors.push(own.r, own.g, own.b)
+                grid.grounds.push(ground.r, ground.g, ground.b)
+                grid.covers.push(...cover)
+                grid.groundCovers.push(...under)
+            }
+            return first
+        }
+        // (right × forward) = +Y: counter-clockwise seen from above, as the road's quads
+        const stitch = (grid: Grid, back: number, front: number) => {
+            for (let c = 0; c < columns; c++) grid.index.push(back + c, front + c + 1, front + c, back + c, back + c + 1, front + c + 1)
+        }
+        const gridOf = (i: number): Grid | null => {
+            if (!this.trail(i)) return null
+            const a = this.samples[i].distance
+            const b = i + 1 === m ? this.length : this.samples[i + 1].distance
+            return this.onMound(a) || this.onMound(b) ? mound : trail
+        }
+
+        let open = -1
+        let current: Grid | null = null
+        for (let i = 0; i < m; i++) {
+            const grid = gridOf(i)
+            if (grid !== current) open = -1
+            current = grid
+            if (!grid) continue
+            const rows = grid === mound ? 6 : 3
+            for (let k = 0; k < rows; k++) {
+                const next = row(grid, i, k / rows)
+                if (open >= 0) stitch(grid, open, next)
+                open = next
+            }
+            // Close the run where it ends, or where it turns into a mound (and at the lap's end)
+            if (i + 1 === m || gridOf(i + 1) !== grid) {
+                stitch(grid, open, row(grid, i, 1))
+                open = -1
+            }
+        }
+
+        const material = trailMaterial(this.marks, this.islands)
+        for (const [grid, name] of [[trail, 'trail'], [mound, 'mound']] as const) {
+            if (!grid.index.length) continue
+            const mesh = new THREE.Mesh(grid.geometry(), material)
+            mesh.name = name
+            mesh.receiveShadow = true
+            mesh.castShadow = grid === mound
+            this.group.add(mesh)
+        }
+        if (mound.index.length) {
+            physics.addTrimesh(new Float32Array(mound.positions), new Uint32Array(mound.index), this.mounds[0].surface)
+            this.bedRocks(terrain)
+        }
+    }
+
+    /** Rocks half-buried along a mound's flanks, where they come down to the ground (for Scenery). */
+    private bedRocks(terrain: Terrain): void {
+        let k = 0
+        for (const mound of this.mounds) {
+            for (let u = 0; u < mound.span; u += 1.1) {
+                for (const side of [-1, 1]) {
+                    const r = valueNoise(u * 0.9 + mound.from, side * 3.3, this.seed + 17)
+                    if (r < 0.45) continue
+                    const lift = mound.lift(u)
+                    if (lift < 0.15) continue
+                    const sample = this.samples[this.indexAt(mound.from + u)]
+                    const out = sample.width / 2 + KICKER_SHOULDER + (lift + 0.1) * FLANK_RUN + (r - 0.45) * 2
+                    const position = this.point(sample, side * out)
+                    position.y = terrain.heightAt(position.x, position.z) - 0.08
+                    this.dressing.push({ position, size: 0.22 + (r - 0.45) * 0.9, yaw: k++ * 2.39996 })
+                }
+            }
+        }
+    }
+
+    /**
+     * The road's relief under (x, z) (?relief, relief.ts): its height and world slope, in the
+     * track's own frame, with the surface weights blended between samples as the road mesh blends
+     * them. `state.reliefHint` keeps the last sample, so the search stays local.
+     */
+    reliefAt(x: number, z: number, state: { reliefHint: number }): ReliefSample | null {
+        const m = this.samples.length
+        let hit = state.reliefHint >= 0 ? this.nearestLocal(x, z, state.reliefHint) : null
+        if (!hit || hit.distanceSq > 100) hit = this.nearest(x, z, 12)
+        if (!hit) return null
+        state.reliefHint = hit.index
+        const sample = this.samples[hit.index]
+        const other = this.samples[hit.along >= 0 ? (hit.index + 1) % m : (hit.index - 1 + m) % m]
+        const spacing = Math.abs(other.distance - sample.distance + (Math.abs(other.distance - sample.distance) > this.length / 2 ? this.length : 0)) || 1
+        const t = Math.min(1, Math.abs(hit.along) / spacing)
+        const a = reliefWeights(sample.surface)
+        const b = reliefWeights(other.surface)
+        const l = hit.lateral
+        let s = sample.distance + hit.along
+        if (s < 0) s += this.length
+        // No ruts on a natural kicker (?trail): its mound is smooth, as its mesh
+        const fade = reliefFade(l, (sample.width + (other.width - sample.width) * t) / 2) * (this.mounds.length ? 1 - this.calm(s) : 1)
+        const w = a.map((v, k) => (v + (b[k] - v) * t) * fade) as ReliefWeights
+        if (!w[0] && !w[1] && !w[2] && !w[3]) return { height: 0, slopeX: 0, slopeZ: 0 }
+        const e = 0.04
+        const ds = (reliefHeight(s + e, l, w) - reliefHeight(s - e, l, w)) / (2 * e)
+        const dl = (reliefHeight(s, l + e, w) - reliefHeight(s, l - e, w)) / (2 * e)
+        const th = Math.hypot(sample.tangent.x, sample.tangent.z) || 1
+        return {
+            height: reliefHeight(s, l, w),
+            slopeX: (sample.tangent.x / th) * ds + sample.right.x * dl,
+            slopeZ: (sample.tangent.z / th) * ds + sample.right.z * dl,
+        }
     }
 
     private buildKerbs(): void {
@@ -409,6 +901,7 @@ export class Track {
             const lipRow = lip - first
             // No landing (a gap kicker): the deck ends at the lip, full height
             const profile = (s: number) => (s < up ? s / up : s <= up + deck || down <= 0 ? 1 : Math.max(0, 1 - (s - up - deck) / down)) * kicker.height
+            if (this.mound(first, last, lip, down, profile)) continue
             this.kickerSpans.push({ from: this.samples[(first + m) % m].distance, to: this.samples[(last + m) % m].distance })
 
             // Each row across: left flank foot, left deck edge, right deck edge, right flank foot
@@ -459,6 +952,65 @@ export class Track {
             this.group.add(this.mesh(positions, colors, 'kicker', true))
             physics.addTrimesh(new Float32Array(vertices), new Uint32Array(indices), this.samples[(lip + m) % m].surface)
         }
+    }
+
+    /**
+     * ?trail: a kicker out on natural ground becomes an earth mound: the same profile with its toe,
+     * lip and landing rounded over ~1.6 m, the deck running out past the road and rolling over into
+     * flanks that come down to the ground. buildTrail raises the trail's mesh into it and gives it
+     * its collider. One next to a bridge or a gap, or on the tarmac, stays a built ramp.
+     */
+    private mound(first: number, last: number, lip: number, down: number, profile: (s: number) => number): boolean {
+        const m = this.samples.length
+        const surface = this.samples[(lip + m) % m].surface
+        if (!TRAIL || !natural(surface) || down <= 0) return false
+        const railed = this.railLine()
+        for (let i = first - 3; i <= last + 3; i++) {
+            const sample = this.samples[(i + m) % m]
+            if (sample.gap || sample.bridge || railed.has((i + m) % m)) return false
+        }
+        // u runs from one sample before the toe, so the rounding has room
+        const ramp = (s: number) => Math.max(0, profile(s))
+        const lift = (u: number) => {
+            let sum = 0
+            for (let k = -4; k <= 4; k++) sum += ramp(u - this.spacing + k * 0.2)
+            return sum / 9
+        }
+        const from = this.samples[(first - 1 + m) % m].distance
+        const span = (last - first + 2) * this.spacing
+        this.mounds.push({ from, span, lift, surface })
+        this.kickerSpans.push({ from, to: this.samples[(last + 1 + m) % m].distance })
+        for (let i = first - 1; i <= last + 1; i++) {
+            const index = (i + m) % m
+            this.kickerLift.set(index, Math.max(lift((i - first + 1) * this.spacing), this.kickerLift.get(index) ?? 0))
+        }
+        return true
+    }
+
+    /** Where `s` falls on a mound: metres from its start, or −1 off them all. */
+    private onMound(s: number): { mound: Mound; u: number } | null {
+        for (const mound of this.mounds) {
+            const u = (((s - mound.from) % this.length) + this.length) % this.length
+            if (u <= mound.span) return { mound, u }
+        }
+        return null
+    }
+
+    /** How high the mounds lift the trail at `s` (m). */
+    private liftAt(s: number): number {
+        const on = this.onMound(s)
+        return on ? on.mound.lift(on.u) : 0
+    }
+
+    /** 1 on a mound, fading out over 3 m either side: the trail has no ruts there. */
+    private calm(s: number): number {
+        let calm = 0
+        for (const mound of this.mounds) {
+            const u = (((s - mound.from) % this.length) + this.length) % this.length
+            const d = u <= mound.span ? 0 : Math.min(u - mound.span, this.length - u)
+            calm = Math.max(calm, 1 - smooth01(0, 3, d))
+        }
+        return calm
     }
 
     /**
@@ -576,29 +1128,40 @@ export class Track {
             if (count < 2) return
             const vertices: number[] = []
             const indices: number[] = []
+            // ?trail: off the tarmac the road's edge slopes down to the ground over 1.55 m (trailEdge)
+            // instead of stopping 0.14 m above it, so a trail has no kerb, felt or seen
+            const sloped = TRAIL && natural(this.samples[start].surface)
+            const row = sloped ? 5 : 3
             for (let k = 0; k < count; k++) {
                 const sample = this.samples[(start + k) % m]
                 const half = sample.width / 2 + 0.45
-                for (const lateral of [-half, 0, half]) {
-                    const p = this.point(sample, lateral)
+                const points: [number, number][] = sloped
+                    ? [[-(half + TRAIL_EDGE.run), -this.trailDrop(sample)], [-half, 0], [0, 0], [half, 0], [half + TRAIL_EDGE.run, -this.trailDrop(sample)]]
+                    : [[-half, 0], [0, 0], [half, 0]]
+                for (const [lateral, dy] of points) {
+                    const p = this.point(sample, lateral, dy)
                     vertices.push(p.x, p.y, p.z)
                 }
                 if (k > 0) {
-                    const a = (k - 1) * 3
-                    const b = k * 3
-                    indices.push(a, b, b + 1, a, b + 1, a + 1, a + 1, b + 1, b + 2, a + 1, b + 2, a + 2)
+                    const a = (k - 1) * row
+                    const b = k * row
+                    for (let c = 0; c < row - 1; c++) indices.push(a + c, b + c, b + c + 1, a + c, b + c + 1, a + c + 1)
                 }
             }
-            physics.addTrimesh(new Float32Array(vertices), new Uint32Array(indices), this.samples[start].surface)
+            const collider = physics.addTrimesh(new Float32Array(vertices), new Uint32Array(indices), this.samples[start].surface)
+            if (RELIEF) physics.markRelief(collider)
         })
     }
 
-    private mesh(positions: number[], colors: number[], name: string, castShadow = false): THREE.Mesh {
+    private mesh(positions: number[], colors: number[], name: string, castShadow = false, cover?: number[]): THREE.Mesh {
         const geometry = new THREE.BufferGeometry()
         geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
         geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+        if (cover) geometry.setAttribute('cover', new THREE.Float32BufferAttribute(cover, 4))
         geometry.computeVertexNormals()
-        const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide })
+        const material = cover
+            ? groundMaterial({ side: THREE.DoubleSide })
+            : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide })
         const mesh = new THREE.Mesh(geometry, material)
         mesh.name = name
         mesh.receiveShadow = true

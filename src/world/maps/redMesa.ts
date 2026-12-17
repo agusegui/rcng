@@ -82,6 +82,13 @@ export const redMesa: MapDef = {
         ],
         // Tabletop on the crest: launch over the brow, land on its back ramp
         kickers: [{ point: 6, offset: -8, length: 8, height: 1.6, table: 2, landing: 11 }],
+        // ?trail: nature standing in the trail. A saguaro on the mesa top, an outcrop splitting the
+        // sand wash (a lane either side), a barrel cactus on the climb out of the creek
+        islands: [
+            { distance: 372, lateral: -3.1, radius: 0.7, kind: 'saguaro' },
+            { distance: 486, lateral: 1.2, radius: 1.8, kind: 'outcrop' },
+            { distance: 590, lateral: 3.7, radius: 0.5, kind: 'barrel' },
+        ],
     },
     environment: {
         skyTop: '#5d8fc4',
@@ -91,6 +98,27 @@ export const redMesa: MapDef = {
         hemisphere: { sky: '#bcd4ff', ground: '#b4794f', intensity: 1.25 },
     },
     scenery: {
+        // ?trail: art/worlds/build_desert.py → /models/worlds/desert.glb (from the NB3 prop sheet).
+        // Close to the trail and solid where big: nature right up to the edge
+        trailKit: {
+            url: '/models/worlds/desert.glb',
+            scatter: [
+                // Lining the trail
+                { prop: 'saguaro', count: 22, clearance: 4, along: 16, scale: [0.85, 1.25], collide: true },
+                { prop: 'barrel', count: 36, clearance: 1.6, along: 8, scale: [0.7, 1.3] },
+                { prop: 'pricklypear', count: 40, clearance: 1.8, along: 10, scale: [0.8, 1.4] },
+                { prop: 'creosote', count: 70, clearance: 1.6, along: 12, scale: [0.7, 1.4] },
+                { prop: 'mesquite', count: 8, clearance: 4, along: 14, scale: [0.9, 1.3], collide: true },
+                { prop: 'slab', count: 8, clearance: 4.5, along: 14, scale: [0.7, 1.4], collide: true },
+                { prop: 'boulders', count: 12, clearance: 3.5, along: 12, scale: [0.6, 1.2], collide: true },
+                // And out in the desert
+                { prop: 'saguaro', count: 26, clearance: 8, scale: [0.9, 1.4], collide: true },
+                { prop: 'creosote', count: 50, clearance: 6, scale: [0.8, 1.5] },
+                { prop: 'mesquite', count: 8, clearance: 8, scale: [1, 1.4], collide: true },
+                { prop: 'slab', count: 10, clearance: 8, scale: [1, 2.2], collide: true },
+                { prop: 'boulders', count: 10, clearance: 8, scale: [0.8, 1.6], collide: true },
+            ],
+        },
         rocks: 260,
         cacti: 70,
         shrubs: 420,

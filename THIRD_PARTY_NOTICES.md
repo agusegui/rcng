@@ -16,6 +16,17 @@ scaled by the car's mass) and the fireball's swell, turn and noise-threshold
 burn with its hot-to-goo colour ramp. They are rewritten in TypeScript/TSL,
 using three's 3D noise in place of folio's noise texture.
 
+Three ideas in the graphics exploration come from folio too, written anew:
+`src/render/DayCycle.ts` follows folio's day cycle (`Cycles/DayCycles.js`): keyframed
+palettes for the light, the fill light, the fog and the sky, blended with
+smoothstep; a light that never sets; fog the colour of the sky's horizon; and
+glowing materials under bloom in place of extra lights at night. The tyre
+marks in `src/world/map/TrackMarks.ts` keep their trails in a texture, as
+folio's `Tracks.js` does, laid out along the track instead of around the car.
+The shore waves in `src/world/map/waterLook.ts` follow folio's water: bands
+along the water's depth that travel in toward the shore, each broken up by its
+own noise.
+
 No folio art, models, sounds or textures are used.
 
 ```

@@ -10,7 +10,8 @@ import type { Physics } from '../../physics/Physics'
 import { mulberry32 } from '../noise'
 import type { Terrain } from './Terrain'
 import type { Track, TrackSample } from './Track'
-import type { FlatPad, MapDef } from './types'
+import { TRAIL } from './trail'
+import type { FlatPad, KitDef, MapDef } from './types'
 
 const tmpMatrix = new THREE.Matrix4()
 const tmpQuaternion = new THREE.Quaternion()
@@ -113,6 +114,39 @@ function palmGeometry(): THREE.BufferGeometry {
     return mergeGeometries(parts)!
 }
 
+/** A grass tuft (?trail): seven blades leaning out from a point, ~1 m tall before scaling. */
+function tuftGeometry(): THREE.BufferGeometry {
+    const positions: number[] = []
+    const colors: number[] = []
+    const root = new THREE.Color('#6f6a34')
+    const tip = new THREE.Color('#d2bd73')
+    const blades = 7
+    for (let k = 0; k < blades; k++) {
+        const a = (k / blades) * Math.PI * 2 + (k % 2) * 0.45
+        const lean = 0.3 + (k % 3) * 0.14
+        const height = 0.72 + ((k * 37) % 10) / 26
+        const cx = Math.cos(a)
+        const cz = Math.sin(a)
+        const w = 0.07
+        positions.push(-cz * w, 0, cx * w, cz * w, 0, -cx * w, cx * lean, height, cz * lean)
+        colors.push(root.r, root.g, root.b, root.r, root.g, root.b, tip.r, tip.g, tip.b)
+    }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+    // Lit as the ground they grow from, not as thin cards edge-on to the sun
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(positions.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3))
+    return geometry
+}
+
+/** A barrel cactus (?trail): a squat ribbed ball. */
+function barrelGeometry(): THREE.BufferGeometry {
+    const g = new THREE.SphereGeometry(0.42, 10, 7)
+    g.scale(1, 1.2, 1)
+    g.translate(0, 0.34, 0)
+    return faceted(g)
+}
+
 export class Scenery {
     readonly group = new THREE.Group()
     private readonly lights: THREE.Mesh[] = []
@@ -133,16 +167,21 @@ export class Scenery {
         this.group.name = 'scenery'
         const random = mulberry32(def.seed + 999)
         this.addRocks(random)
-        this.addCacti(random)
+        const kit = TRAIL ? (def.scenery.trailKit ?? def.scenery.kit) : def.scenery.kit
+        // ?trail: the kit's cacti take the place of the cylinder ones
+        if (!(TRAIL && def.scenery.trailKit)) this.addCacti(random)
         this.addShrubs(random)
         this.addPalms(random)
         this.addTireWalls()
-        this.addStakes()
+        if (TRAIL) {
+            this.addTrailside(mulberry32(def.seed + 777))
+            this.addIslands(mulberry32(def.seed + 778))
+        } else this.addStakes()
         this.addFlags()
         this.addGantry()
         if (def.scenery.grandstand ?? true) this.addGrandstand()
         this.addBackdrop(random)
-        this.kitReady = def.scenery.kit ? this.addKit(def.scenery.kit.url, mulberry32(def.seed + 4242)) : Promise.resolve()
+        this.kitReady = kit ? this.addKit(kit, mulberry32(def.seed + 4242)) : Promise.resolve()
     }
 
     /** Resolves once the map's prop kit is placed (at once when it has none). */
@@ -283,6 +322,131 @@ export class Scenery {
         const tire = new THREE.TorusGeometry(0.4, 0.16, 5, 9)
         tire.rotateX(Math.PI / 2)
         this.group.add(instanced('tireWalls', faceted(tire), tires))
+    }
+
+    /**
+     * ?trail: what lines a trail. Stones pushed out along its wandering edge (where trailMaterial
+     * draws it), grass and small shrubs just past it, a few rocks bedded in a mound's flanks, and
+     * wooden marker posts with orange tops, leaning, every 20-30 m on alternate sides, in place of
+     * the white stakes.
+     */
+    private addTrailside(random: () => number): void {
+        const track = this.track
+        const stoneColors = ['#bba58a', '#a38a74', '#c8b498', '#927d69', '#b59a7c'].map((c) => new THREE.Color(c))
+        const grassColors = ['#ffffff', '#e8e0c8', '#f4ead0', '#d9d2b4'].map((c) => new THREE.Color(c))
+        const stones: Instance[] = []
+        const tufts: Instance[] = []
+        const posts: Instance[] = []
+        const caps: Instance[] = []
+        const at = (s: number, lateral: number) => {
+            const pose = track.poseAt(s, lateral, 0)
+            const p = pose.position
+            p.y = this.terrain.heightAt(p.x, p.z)
+            return p
+        }
+        let nextPost = 12
+        let postSide = 1
+        for (let s = 0; s < track.length; s += 0.75) {
+            if (!track.onTrail(s) || track.onKicker(s)) continue
+            for (const side of [-1, 1]) {
+                const edge = track.trailEdge(s, side)
+                // Stones: in loose clusters along the edge, a few spilling inward
+                if (random() < 0.62) {
+                    const count = 1 + Math.floor(random() * 3)
+                    for (let k = 0; k < count; k++) {
+                        const lateral = side * (edge + (random() - 0.6) * 1.4)
+                        const size = 0.05 + random() * random() * 0.2
+                        const position = at(s + (random() - 0.5) * 0.7, lateral)
+                        position.y -= size * 0.3
+                        stones.push({ position, rotationY: random() * 6.28, scale: new THREE.Vector3(size, size * (0.5 + random() * 0.4), size * (0.8 + random() * 0.4)), color: stoneColors[Math.floor(random() * stoneColors.length)], tilt: (random() - 0.5) * 0.5 })
+                    }
+                }
+                // Grass: tufts in small groups just past the edge, thinning outward
+                if (random() < 0.3) {
+                    const centre = edge + 0.3 + random() * random() * 3.2
+                    const count = 1 + Math.floor(random() * 4)
+                    for (let k = 0; k < count; k++) {
+                        const size = 0.22 + random() * 0.3
+                        tufts.push({ position: at(s + (random() - 0.5) * 1.2, side * (centre + (random() - 0.5) * 0.9)), rotationY: random() * 6.28, scale: new THREE.Vector3(size, size * (0.8 + random() * 0.5), size), color: grassColors[Math.floor(random() * grassColors.length)] })
+                    }
+                }
+            }
+            if (s >= nextPost) {
+                const lateral = postSide * (track.trailEdge(s, postSide) + 1.3 + random() * 0.8)
+                const position = at(s, lateral)
+                const height = 1 + random() * 0.3
+                const tilt = (random() - 0.5) * 0.18
+                const yaw = random() * 6.28
+                posts.push({ position, rotationY: yaw, scale: new THREE.Vector3(1, height, 1), color: new THREE.Color(random() > 0.5 ? '#7d5d3d' : '#6c5036'), tilt })
+                caps.push({ position: position.clone(), rotationY: yaw, scale: new THREE.Vector3(1, height, 1), color: new THREE.Color('#f07a24'), tilt })
+                nextPost = s + 20 + random() * 10
+                postSide = -postSide
+            }
+        }
+        // Rocks the mounds bed in their flanks (Track.bedRocks)
+        const rockColors = (this.def.scenery.rockColors ?? ['#a2593b', '#b66a45', '#8f4e35', '#c07b52']).map((c) => new THREE.Color(c))
+        const bedded = track.dressing.map((rock, k) => ({
+            position: rock.position,
+            rotationY: rock.yaw,
+            scale: new THREE.Vector3(rock.size, rock.size * 0.7, rock.size * 0.9),
+            color: rockColors[k % rockColors.length],
+            tilt: 0.2,
+        }))
+        this.group.add(instanced('trailStones', rockGeometry(this.def.seed + 31), [...stones, ...bedded], { castShadow: false }))
+        const tuftMesh = instanced('grass', tuftGeometry(), tufts, { vertexColors: true, castShadow: false })
+        ;(tuftMesh.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide
+        this.group.add(tuftMesh)
+        const post = new THREE.BoxGeometry(0.11, 1, 0.11)
+        post.translate(0, 0.5, 0)
+        const cap = new THREE.BoxGeometry(0.13, 0.16, 0.13)
+        cap.translate(0, 0.94, 0)
+        const capMesh = instanced('postCaps', faceted(cap), caps, { castShadow: false })
+        // ?time: the caps glow at night (DayCycle scales emissiveIntensity by nightGlow; bloom under ?look)
+        const capMaterial = capMesh.material as THREE.MeshStandardMaterial
+        capMaterial.emissive.set('#ff7a2a')
+        capMaterial.emissiveIntensity = 0
+        capMaterial.userData.nightGlow = 2.4
+        this.group.add(instanced('posts', faceted(post), posts, { castShadow: true }), capMesh)
+    }
+
+    /** ?trail: nature standing in the trail (TrackDef.islands), solid: an outcrop's rocks, a cactus. */
+    private addIslands(random: () => number): void {
+        const rockColors = (this.def.scenery.rockColors ?? ['#a2593b', '#b66a45', '#8f4e35', '#c07b52']).map((c) => new THREE.Color(c))
+        const rocks: Instance[] = []
+        const saguaros: Instance[] = []
+        const barrels: Instance[] = []
+        for (const island of this.track.islands) {
+            const centre = this.track.poseAt(island.distance, island.lateral, 0).position
+            const ground = (x: number, z: number) => this.terrain.heightAt(x, z)
+            if (island.kind === 'outcrop') {
+                // One big rock and a few smaller leaning on it
+                for (let k = 0; k < 6; k++) {
+                    const big = k === 0
+                    const angle = random() * Math.PI * 2
+                    const reach = big ? 0 : island.radius * (0.45 + random() * 0.45)
+                    const x = centre.x + Math.cos(angle) * reach
+                    const z = centre.z + Math.sin(angle) * reach
+                    const size = big ? island.radius * 0.75 : 0.35 + random() * 0.55
+                    const scale = new THREE.Vector3(size * (0.9 + random() * 0.4), size * (0.65 + random() * 0.4), size * (0.9 + random() * 0.4))
+                    const position = new THREE.Vector3(x, ground(x, z) - scale.y * 0.22, z)
+                    rocks.push({ position, rotationY: random() * 6.28, scale, color: rockColors[Math.floor(random() * rockColors.length)], tilt: (random() - 0.5) * 0.5 })
+                    if (size > 0.45) this.physics.addFixedBall({ x, y: position.y + scale.y * 0.2, z }, Math.min(scale.x, scale.z) * 0.85)
+                }
+            } else if (island.kind === 'saguaro') {
+                const size = 1.15 + random() * 0.2
+                const position = new THREE.Vector3(centre.x, ground(centre.x, centre.z), centre.z)
+                this.physics.addFixedCylinder({ x: position.x, y: position.y + 1.6 * size, z: position.z }, 1.6 * size, 0.33 * size)
+                if (!this.def.scenery.trailKit) saguaros.push({ position, rotationY: random() * 6.28, scale: new THREE.Vector3(size, size, size), color: new THREE.Color('#5d7d3f'), tilt: (random() - 0.5) * 0.06 })
+            } else {
+                const size = island.radius / 0.42
+                const position = new THREE.Vector3(centre.x, ground(centre.x, centre.z) - 0.05, centre.z)
+                this.physics.addFixedCylinder({ x: position.x, y: position.y + 0.4 * size, z: position.z }, 0.4 * size, 0.4 * size)
+                if (!this.def.scenery.trailKit) barrels.push({ position, rotationY: random() * 6.28, scale: new THREE.Vector3(size, size, size), color: new THREE.Color('#62823f') })
+            }
+        }
+        if (rocks.length) this.group.add(instanced('outcrops', rockGeometry(this.def.seed + 57), rocks))
+        if (saguaros.length) this.group.add(instanced('saguaros', cactusGeometry(), saguaros))
+        if (barrels.length) this.group.add(instanced('barrels', barrelGeometry(), barrels))
     }
 
     private addStakes(): void {
@@ -432,8 +596,8 @@ export class Scenery {
      * merged into one vertex-coloured geometry (material colours baked in), so a prop costs
      * one instanced draw call however many times it's placed.
      */
-    private async addKit(url: string, random: () => number): Promise<void> {
-        const kit = this.def.scenery.kit!
+    private async addKit(kit: KitDef, random: () => number): Promise<void> {
+        const url = kit.url
         let root: THREE.Object3D
         try {
             root = (await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url)).scene
@@ -486,10 +650,22 @@ export class Scenery {
             }
         }
         for (const spot of kit.at ?? []) place(spot.prop, spot.x, spot.z, THREE.MathUtils.degToRad(spot.yaw), spot.scale ?? 1, spot.collide ?? true)
+        // ?trail: the islands' cacti and the outcrop's slab, from the kit (addIslands gave them their colliders)
+        if (TRAIL) {
+            for (const island of this.track.islands) {
+                const { position, yaw } = this.track.poseAt(island.distance, island.lateral, 0)
+                if (island.kind === 'outcrop') place('slab', position.x, position.z, yaw + 0.4, island.radius / 1.35, false)
+                else if (props.has(island.kind)) place(island.kind, position.x, position.z, random() * Math.PI * 2, island.kind === 'barrel' ? island.radius / 0.42 : 1.05, false)
+            }
+        }
         for (const rule of kit.scatter ?? []) {
             const near = rule.near
             const accept = near ? (x: number, z: number) => Math.hypot(x - near.x, z - near.z) < near.radius : undefined
-            const spots = near ? this.scatterNear(random, rule.count, rule.clearance, near) : this.scatter(random, rule.count, rule.clearance, accept)
+            const spots = near
+                ? this.scatterNear(random, rule.count, rule.clearance, near)
+                : rule.along
+                  ? this.scatterAlong(random, rule.count, rule.clearance, rule.along)
+                  : this.scatter(random, rule.count, rule.clearance, accept)
             for (const spot of spots) {
                 const size = rule.scale[0] + random() * (rule.scale[1] - rule.scale[0])
                 place(rule.prop, spot.x, spot.z, random() * Math.PI * 2, size, rule.collide ?? false)
@@ -506,6 +682,25 @@ export class Scenery {
     }
 
     /** Like scatter, but drawn from a circle (props that cluster: ice by the lake, kit by the base). */
+    /** Spots in a band beside the route: from `clearance` past the edge out to `clearance + along`. */
+    private scatterAlong(random: () => number, count: number, clearance: number, along: number) {
+        const spots: THREE.Vector3[] = []
+        const samples = this.track.samples
+        const length = this.track.length
+        // Not beside a kicker, its run-up or its landing: a car that leaves the line there needs room
+        const kicker = (d: number) => this.track.kickerSpans.some((k) => (d - (k.from - 18) + length) % length < ((k.to - k.from + length) % length) + 42)
+        for (let tries = 0; spots.length < count && tries < count * 30; tries++) {
+            const sample = samples[Math.floor(random() * samples.length)]
+            if (kicker(sample.distance)) continue
+            const lateral = (random() < 0.5 ? -1 : 1) * (sample.width / 2 + clearance + 0.3 + random() * along)
+            const x = sample.position.x + sample.right.x * lateral
+            const z = sample.position.z + sample.right.z * lateral
+            if (!this.free(x, z, clearance)) continue
+            spots.push(new THREE.Vector3(x, this.terrain.heightAt(x, z), z))
+        }
+        return spots
+    }
+
     private scatterNear(random: () => number, count: number, clearance: number, near: { x: number; z: number; radius: number }) {
         const spots: THREE.Vector3[] = []
         for (let tries = 0; spots.length < count && tries < count * 30; tries++) {
