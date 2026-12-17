@@ -97,6 +97,7 @@ pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 | Drop a bomb | Q or L | L1 (LB) |
 | Mute | M | |
 | Voice reactions off / on (remembered) | N | |
+| Music off / on (remembered) | Y | |
 | Time of day: system → local hour → day → dusk → night → dawn (remembered) | H | |
 | Next car | V, or ‹ › in the paddock header | |
 | Respawn (at the last checkpoint on a lap; in the tent, back on the deck) | R | Create (View) |
@@ -297,6 +298,10 @@ Each callout shows on the pod's message line for 2.6 s and plays a sound:
 
 M mutes all of it.
 
+## Music
+
+The soundtrack is the files in `src/audio/music/` (mp3, ogg or m4a), played in file-name order. The first is "La Concha de Tu Madrea". A track starts from the top at the green light: silence on the grid, then the song with GO. Each race takes the next track, and the list loops until a restart or the paddock fades it out. On the proving grid it starts as you drive out. It streams through an `<audio>` element into the mix's master, so M mutes it with everything else, and Y turns just the music off and on (remembered as `rcng.music`). It sits about 7 dB under the voice reactions and dips another 8 dB while one speaks (`src/data/music.ts`). Tracks go in without tags or cover art: the repo is public, and a song's tags can carry an account name.
+
 ## The look
 
 Slice 12 keeps the low-poly shapes and works on the ground, the light and the air, so the world reads as one place. Each part has its own switch in the address (`src/core/flags.ts`). All are on by default; `?classic` turns them all off, `?ground=0` (or `trail`, `relief`, `dust`, `softshadow`, `look`, `time`) turns one off, and under `?classic` a bare `?trail` (and so on) turns one back on.
@@ -372,11 +377,11 @@ src/world/maps index (the lap registry), laps (each lap's outline, length and mi
 src/race       Race — the start, the clock, the flag; LapRun — one player's laps, gates, sectors and best lap; Standings — every car's progress, the running order, time gaps; PaceNotes — the lap as rally calls
 src/render     Stage (WebGPU renderer, lights, shadows, sky), FollowCamera (isometric, chase, showroom, shake), Look (post), quality (the tiers and Auto), DayCycle (day and night), air (lamps and dust, shared), soft (soft particle edges)
 src/combat     Combat (weapons, rounds, bombs, blasts, damage, wrecks), Combatant, ArmsVisual (the arsenal on a car), Rivals (AI cars), Fx (tracers, smoke, sparks, folio fireballs), Sfx (WebAudio), Announcer (kill callouts)
-src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the engine hum, whine and tyre synth, on the audio thread), hall (the reverb)
+src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the engine hum, whine and tyre synth, on the audio thread), hall (the reverb), Music (the soundtrack; tracks in music/)
 src/ui/kit     the dash kit: tokens.css (grid, radii, type, depth), skins (per car, with its pod palette), Sheet (SVG at 1:1), Eye, Tach, Pixels, ModeSwitch, Cells, CountWindow, icons, housings
 src/ui/hud     Hud (assembly), signals (engine → HUD contract), Pod, Nav (pace-note route), Console, TrackMap, WorldLayer (tags, lock, marker), messages, layout (1–4 seats), KeyStrip, Gallery (?ui=kit)
 src/ui         Builder (paddock, in the car's skin; its LAP step and QUALITY dock), SeatsPanel (split screen's players), Curtain (the lap switch's), Debug
-src/data       vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), pad (sticks, rumble), parts, arsenal, paint, build — the game's tuning lives here
+src/data       vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), music (the soundtrack's mix), pad (sticks, rumble), parts, arsenal, paint, build — the game's tuning lives here
 art/           refs, palette, Blender build scripts (cars, rig, tyres, engines, arsenal), raw exports, .blend
 ```
 

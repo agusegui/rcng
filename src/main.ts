@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { CarAudio, type CarSound } from './audio/CarAudio'
+import { Music } from './audio/Music'
 import { Announcer } from './combat/Announcer'
 import { Reactions } from './combat/Reactions'
 import { ArmsVisual } from './combat/ArmsVisual'
@@ -175,6 +176,7 @@ async function start() {
 
     // ------------------------------------------------------------------ car voices
     const carAudio = new CarAudio(combat.sfx)
+    const music = new Music(combat.sfx)
     let playerVoice = voiceProfile(carId, build.engine, turbos[build.turbo])
     /** Rivals run their family's stock engine and blower. */
     const rivalVoices = new Map<VehicleId, VoiceProfile>()
@@ -538,8 +540,11 @@ async function start() {
             console.info(`[race] ${world.def.name}: ${rows.map((r) => `${r.place}. ${name(r.id)} ${r.finished ? r.time!.toFixed(2) : `~${r.projected.toFixed(1)}${r.lapsDown ? ` (+${r.lapsDown} lap)` : ''}`}`).join(' · ')}`)
         })
         // Back on the grid (a restart, a new car): everyone races again
+        // The soundtrack starts from the top at the green light and stops when the grid is back
         race.events.on('state', (state) => {
+            if (state === 'running') music.start()
             if (state !== 'grid') return
+            music.stop()
             for (const c of combat.combatants) c.retired = false
         })
     }
@@ -654,6 +659,7 @@ async function start() {
     /** The paddock: car on the deck, showroom camera, builder open. Guests' cars leave the road. */
     function enterGarage() {
         mode = 'garage'
+        music.stop()
         autoQuality.settle() // a new view: new shaders compiling for a moment
         for (const seat of seats) if (seat !== p1) unrig(seat)
         updateViews()
@@ -939,11 +945,13 @@ async function start() {
         showYaw = 0
         spin = { from: 0, to: 0, t: 1 }
         if (world && race) restart()
-        else
+        else {
+            music.start() // no lights on the proving grid: the music starts as you drive out
             for (const seat of seats) {
                 seat.vehicle?.setMode('high', true)
                 placeSeat(seat, startPose(seat))
             }
+        }
     }
 
     void mountArms()
@@ -989,6 +997,7 @@ async function start() {
         if (name === 'respawn') return void (padJoin() || respawn())
         if (name === 'mute') return hud.notice(combat.sfx.toggleMute() ? 'SOUND OFF' : 'SOUND ON')
         if (name === 'voices') return hud.notice(combat.sfx.toggleVoices() ? 'VOICES ON' : 'VOICES OFF')
+        if (name === 'music') return hud.notice(music.toggle() ? 'MUSIC ON' : 'MUSIC OFF')
         if (name === 'time') return void hud.notice(stage.cycle ? stage.cycle.nextMode() : TIME ? 'TIME: FIXED HERE' : 'TIME: OFF')
         if (name === 'jump') return vehicle.upsideDownRatio > 0.3 ? vehicle.unflip() : void vehicle.jump()
 
@@ -1156,6 +1165,7 @@ async function start() {
         for (const seat of driving()) if (seat.voice) sounds.push({ vehicle: seat.vehicle, controls: controls(seat), profile: seat.voice, player: true })
         if (mode === 'drive') rivals?.list.forEach((rival) => sounds.push({ vehicle: rival.vehicle, controls: rival.controls, profile: rivalVoice(rival.cast.car), player: false }))
         carAudio.update(sounds, driving().map((seat) => seat.vehicle), cameraRight.setFromMatrixColumn(stage.camera.matrixWorld, 0), mode === 'drive', ticker.delta)
+        music.update()
     })
     ticker.on(Phase.visuals, () => {
         for (const seat of driving()) seat.visual.update(controls(seat), ticker)
@@ -1202,7 +1212,7 @@ async function start() {
         Object.assign(window, {
             rcng: {
                 stage, physics, vehicle, visual, player, ticker, world, race, camera, builder, livery, tent: paddock,
-                combat, rivals, me, arms, hud, standings, carAudio, announcer, reactions, inputs, rumble,
+                combat, rivals, me, arms, hud, standings, carAudio, music, announcer, reactions, inputs, rumble,
                 seats, addSeat, removeSeat, stepGuestCar,
                 selectCar, setBuild, enterGarage, enterDrive, showBay, fitCheck,
                 get build() { return build },

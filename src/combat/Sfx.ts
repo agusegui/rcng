@@ -1,6 +1,6 @@
 // The fight's sounds, synthesised with WebAudio (no files): filtered noise bursts for the guns,
-// a hiss for rockets, a low thump and rumble for blasts. Quiet by default; M mutes everything and
-// N just the voice reactions (both remembered).
+// a hiss for rockets, a low thump and rumble for blasts. Quiet by default; M mutes everything (the
+// soundtrack too, audio/Music.ts) and N just the voice reactions (both remembered).
 // Audio starts on the first key or click (browsers keep it locked until then). The cars' own
 // voices (engines, whines, tyres) run on the same master: audio/CarAudio.ts. Voice reactions to
 // the fight (data/reactions.ts) play clips from the voice pack.
@@ -57,6 +57,11 @@ export class Sfx {
         this.noise = noise
         this.space = new VoiceSpace(context, master)
         this.loadClips(context)
+    }
+
+    /** A voice reaction is playing (the soundtrack dips under it). */
+    get talking(): boolean {
+        return this.speaking !== null
     }
 
     /** The running context and its master, for the car voices (null until the first key or click). */
