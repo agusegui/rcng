@@ -3,9 +3,11 @@
 // one plays at random, never the same one twice running, and a moment with none stays quiet.
 // combat/Reactions.ts spots the moments, combat/Sfx.ts plays them.
 //
-// Packs: `meme`, the home-made voices and noises (the default), and `safe`, proper sounds for
-// playing in public (?voices=safe). scripts/voice-lines.mjs turns voice notes into clips. Clips
-// come dry: the space around them (a room, sometimes an echo) is laid on as each one plays.
+// Packs: `safe`, proper sounds for playing in public (the default; no clips yet, so it's quiet),
+// and `meme`, the home-made voices and noises, only for a link that asks: ?meme (or ?voices=meme).
+// The meme pack is meme mode, and Red Mesa's soundtrack follows it (data/music.ts).
+// scripts/voice-lines.mjs turns voice notes into clips. Clips come dry: the space around them (a
+// room, sometimes an echo) is laid on as each one plays.
 
 export type MomentId = 'great-shot' | 'took-a-hit' | 'they-low' | 'you-low' | 'wrecked-them' | 'got-wrecked'
 
@@ -44,8 +46,8 @@ export const reactionRules = {
 export type Echo = 'none' | 'slap' | 'canyon' | 'pingPong'
 
 export const voice = {
-    /** The pack when the URL doesn't name one. */
-    pack: 'meme',
+    /** The pack when the URL doesn't name one: the public's. Memes are opt-in (?meme). */
+    pack: 'safe',
     /** A clip's level on the mix's master (a blast peaks at about the same). */
     level: 0.8,
     /** The space every clip plays in (audio/VoiceSpace.ts). Clips come dry; this is new each play. */

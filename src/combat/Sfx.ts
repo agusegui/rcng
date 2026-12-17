@@ -13,8 +13,9 @@ const MUTE_KEY = 'rcng.mute'
 const VOICES_KEY = 'rcng.voices'
 /** Voice clips, audio/voice/<pack>/<moment>/*: found at build time (and as they're added, in dev). */
 const clipUrls = import.meta.glob<string>('../audio/voice/*/*/*.{mp3,ogg,wav,m4a}', { query: '?url', import: 'default', eager: true })
-/** The voice pack: ?voices=safe, else the default (data/reactions.ts). */
-const PACK = new URLSearchParams(location.search).get('voices') ?? voice.pack
+/** The voice pack: ?voices=<pack>, ?meme for the meme pack, else the public default (data/reactions.ts). */
+const params = new URLSearchParams(location.search)
+const PACK = params.get('voices') ?? (params.has('meme') ? 'meme' : voice.pack)
 
 export class Sfx {
     private context: AudioContext | null = null

@@ -73,7 +73,8 @@ pnpm dev            # http://localhost:5173   (?debug tweak panel, ?map=mars|moo
                     #  ?classic the look before slice 12, ?time=day|dusk|night|dawn|clock|cycle, ?ao contact shadows,
                     #  ?quality=auto|low|medium|high|ultra a quality tier without saving it,
                     #  ?ground=0 ?trail=0 ?dust=0 ?softshadow=0 ?look=0 one part of the look off, ?webgl the WebGL 2 fallback,
-                    #  ?players=2|3|4 split screen: P2 on the arrows, P3 and P4 on pads 1 and 2)
+                    #  ?players=2|3|4 split screen: P2 on the arrows, P3 and P4 on pads 1 and 2,
+                    #  ?meme meme mode: the meme voice pack and Red Mesa's meme song)
 pnpm build          # typecheck + production build
 pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 ```
@@ -96,7 +97,7 @@ pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 | Fire rockets (hold: tube after tube) | E or K | R1 (RB) |
 | Drop a bomb | Q or L | L1 (LB) |
 | Mute | M | |
-| Voice reactions (meme mode) off / on (remembered) | N | |
+| Voice reactions off / on (remembered; with `?meme`, meme mode) | N | |
 | Music off / on (remembered) | Y | |
 | Time of day: system → local hour → day → dusk → night → dawn (remembered) | H | |
 | Next car | V, or ‹ › in the paddock header | |
@@ -311,7 +312,7 @@ Each lap has its own song (`src/data/music.ts`; the files are in `src/audio/musi
 | Mars Crater Run | "Martian Shuffle" |
 | Moon Rift Run | "Siren in the Void" |
 
-Meme mode is the voice reactions on, in the meme pack: N turns both off and on, and it swaps Red Mesa's song mid-race. The proving grid plays Red Mesa's song.
+Meme mode is opt-in, for a link that asks: `?meme` (it stays through lap switches). It plays the meme pack's voice reactions, and Red Mesa plays its meme song. N turns it off and on, swapping Red Mesa's song mid-race. Without `?meme`, nobody hears the meme clips or the meme song, and their files aren't fetched. The proving grid plays Red Mesa's song.
 
 A song starts from the top at the green light: the grid is silent, the song comes in with GO. It loops until a restart or the paddock fades it out. On the proving grid it starts as you drive out. It streams through an `<audio>` element into the mix's master, so M mutes it with everything else. Y turns just the music off and on (remembered as `rcng.music`). Each song is trimmed to the same loudness (its LUFS is in `music.loudness`). They sit about 7 dB under the voice reactions and dip another 8 dB while one speaks. Songs go in without tags or cover art: the repo is public, and a song's tags can carry an account name.
 
