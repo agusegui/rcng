@@ -19,6 +19,7 @@ import { lookPart } from '../core/flags'
 import type { SurfaceId } from '../data/surfaces'
 import type { VehiclePhysics } from '../physics/VehiclePhysics'
 import { air } from '../render/air'
+import { quality } from '../render/quality'
 import { softEdge } from '../render/soft'
 import type { Stage } from '../render/Stage'
 import { wind } from './map/groundLook'
@@ -261,7 +262,7 @@ export class Dust {
     private due(wheel: object, kind: PuffKind, rate: number, dt: number): number {
         let owed = this.owed.get(wheel)
         if (!owed) this.owed.set(wheel, (owed = new Map()))
-        const total = (owed.get(kind) ?? 0) + rate * dt
+        const total = (owed.get(kind) ?? 0) + rate * quality.tier.dust * dt // fewer puffs on the lower tiers
         const count = Math.floor(total)
         owed.set(kind, total - count)
         return count
@@ -316,7 +317,9 @@ export class Dust {
             }
             for (; owed > 0; owed--) {
                 this.spawn(PUFF.dust, p.x + rand(-0.3, 0.3), p.y + 0.25, p.z + rand(-0.3, 0.3), -vx * 0.12 + rand(-0.9, 0.9), rand(0.4, 1.3), -vz * 0.12 + rand(-0.9, 0.9), color)
-                this.deposit(p.x, p.z, 0.009 * kick)
+                // Fewer puffs on the lower tiers, each leaving more: the haze (how hard the road is to
+                // see) is the same on every tier
+                this.deposit(p.x, p.z, (0.009 * kick) / Math.max(0.25, quality.tier.dust))
             }
         }
     }

@@ -5,7 +5,8 @@
    The board is a 960 × 540 screen; Builder scales it up in quarter steps on bigger windows.
 
    Rules from the declutter pass:
-   - Zones have one job: rail = where you are, cards = what you have, sheet = what it does.
+   - Zones have one job: rail = where you are, cards = what you have, sheet = what it does;
+     the dock under the rail = how the game runs (QUALITY); the corner below it holds the seats.
    - Silence is the default: no key hints, no captions, a part's line only when it's focused.
    - Colour means one thing: lamp = the car's data, bone = the world, P1 red = yours, red = loss.
    - Labels are printed (Archivo Narrow); anything measured or lit is emitted (Doto).
@@ -79,10 +80,19 @@
 
 /* ------------------------------------------------------------------ rail: where you are */
 
-.bd-rail {
+/* The left column: the rail, the dock just under it. The corner below is split screen's seats (seats.css) */
+.bd-left {
     flex: 0 0 128px;
-    align-self: flex-start;
-    max-height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 16px;
+}
+
+.bd-rail {
+    flex: 0 1 auto;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -120,6 +130,30 @@
     .bd-row:not(.is-active):hover {
         color: var(--sk-icon);
     }
+}
+
+/* The dock: a setting's name, and what it's on (lit while its cards are open) */
+.bd-dock {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px;
+}
+
+.bd-setting {
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.bd-setting b {
+    font: 900 9px / 12px var(--font-lcd);
+    text-transform: uppercase;
+    color: var(--sk-icon);
+}
+
+.bd-setting.is-active b {
+    color: var(--sk-lamp);
 }
 
 /* ------------------------------------------------------------------ middle: steps over the scene, cards at the foot */
@@ -280,6 +314,19 @@
 .bd-box.is-paint i {
     display: block;
     border-radius: 3px;
+}
+
+/* A quality tier's cost on this screen: 16 cells inked across the lightbox */
+.bd-box.is-meter {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.bd-cells.is-ink {
+    --cell: #23211c;
+    height: 12px;
+    background: linear-gradient(90deg, rgb(35 33 28 / 0.14) 4px, transparent 4px) 0 0 / 6px 100% repeat-x;
 }
 
 /* A lap from above, inked on the lightbox: a soft road under a fine line, the start across it */
@@ -524,6 +571,11 @@
 
 .bd .is-down {
     color: var(--sk-red);
+}
+
+/* A hovered quality tier's line where it draws more than now (stats' gains are white too) */
+.bd .is-up {
+    color: #ffffff;
 }
 
 /* ------------------------------------------------------------------ the go key */

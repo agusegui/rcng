@@ -6,7 +6,8 @@
 //   sheet  what it does: the build's lap fit vs stock, by terrain, and its stats.
 //
 // A stepper over the scene says where you are in the flow (lap → car → parts → race); the go
-// key sits under the sheet. The lap step's cards are the laps: picking one loads that world
+// key sits under the sheet, and the dock under the rail holds how the game runs (QUALITY: its
+// cards are the tiers, its sheet the frame rate now and what a tier changes). The lap step's cards are the laps: picking one loads that world
 // (main.ts reloads the page into its paddock), and hovering one judges the build against it. Hovering a card tries it on (the sheet previews it); clicking, or
 // ← →, fits it. Nothing else is printed: no key hints, no captions.
 //
@@ -20,15 +21,16 @@ import { blockOrder, camOrder, families, intakeOrder, type EngineBuild } from '.
 import { shockOrder, shocks, turboOrder, turbos } from '../data/parts'
 import { tireOrder, tires } from '../data/tires'
 import type { VehicleId, VehicleSpec } from '../data/vehicles'
+import { modeOrder, pixelRatio, tierPixels, tiers, type QualityMode, type QualityTier } from '../render/quality'
 import type { LapPreview } from '../world/maps/laps'
 import { formatTime } from './hud/messages'
 import { skins } from './kit/skins'
 import './kit/tokens.css'
 import './builder.css'
 
-export type Category = 'lap' | 'car' | 'paint' | 'tire' | 'block' | 'cams' | 'intake' | 'turbo' | 'shocks' | 'gun' | 'rockets' | 'bombs' | 'armor'
+export type Category = 'lap' | 'car' | 'paint' | 'tire' | 'block' | 'cams' | 'intake' | 'turbo' | 'shocks' | 'gun' | 'rockets' | 'bombs' | 'armor' | 'quality'
 
-/** In ↑ ↓ order. The lap and the car are steps, so they have no rail row; the parts sit in the rail's four groups. */
+/** In ↑ ↓ order. The lap and the car are steps, so they have no rail row; the parts sit in the rail's four groups, the settings in the dock. */
 const categories: { id: Category; label: string; group?: 'body' | 'engine' | 'chassis' | 'arsenal' }[] = [
     { id: 'lap', label: 'Lap' },
     { id: 'car', label: 'Car' },
@@ -43,7 +45,11 @@ const categories: { id: Category; label: string; group?: 'body' | 'engine' | 'ch
     { id: 'rockets', label: 'Rockets', group: 'arsenal' },
     { id: 'bombs', label: 'Bombs', group: 'arsenal' },
     { id: 'armor', label: 'Armor', group: 'arsenal' },
+    { id: 'quality', label: 'Quality' },
 ]
+
+/** The settings: rows in the dock, not the rail. */
+const settings: Category[] = ['quality']
 
 /** The engine categories are the hood ones: they open the bay. */
 export const engineCategories: Category[] = ['block', 'cams', 'intake', 'turbo']
@@ -55,6 +61,7 @@ interface Change {
     lap?: string
     car?: VehicleId
     build?: Partial<Build>
+    quality?: QualityMode
 }
 
 interface Card {
@@ -66,6 +73,8 @@ interface Card {
     swatches?: string[]
     /** A lap's outline (SVG), inked on the lightbox in place of a render. */
     outline?: string
+    /** A quality tier's cost on this screen, as lit cells of 16, inked on the lightbox. */
+    meter?: number
     /** What the readout shows where a part shows its fit (a car's code). */
     tag?: string
     /** Null: not for sale (cars). */
@@ -98,6 +107,17 @@ export interface BuilderOptions {
     onCategory?: (category: Category) => void
     /** A card is hovered (its build change), or no longer (null): try it on without fitting it. */
     onPreview?: (change: Partial<Build> | null) => void
+    /** The QUALITY dock (none: no dock). */
+    quality?: QualityOptions
+}
+
+export interface QualityOptions {
+    /** What's picked, and what's drawn (Auto's current tier, or the pick). */
+    mode: () => QualityMode
+    tier: () => QualityTier
+    /** Frames a second now, for the sheet. */
+    frameRate: () => number
+    onPick: (mode: QualityMode) => void
 }
 
 /** A lap on the lap step's card: the preview, its mix cut to the terrains a build is judged on. */
@@ -124,6 +144,8 @@ export class Builder {
     private readonly stats: HTMLElement
     private readonly fitTotal: HTMLElement
     private readonly fitRows: HTMLElement
+    private readonly fitNote: HTMLElement
+    private readonly docks = new Map<Category, HTMLElement>()
     private category: Category = 'tire'
     /** The part category the PARTS step goes back to. */
     private partCategory: Category = 'tire'
@@ -140,7 +162,10 @@ export class Builder {
         parent.insertAdjacentHTML(
             'beforeend',
             `<div class="bd">
-                <nav class="bd-rail bd-housing"></nav>
+                <div class="bd-left">
+                    <nav class="bd-rail bd-housing"></nav>
+                    ${options.quality ? '<nav class="bd-dock bd-housing"></nav>' : ''}
+                </div>
                 <div class="bd-mid">
                     <nav class="bd-steps">
                         <div class="bd-steps-well">
@@ -156,7 +181,7 @@ export class Builder {
                     <aside class="bd-sheet bd-housing">
                         <span class="bd-track"></span>
                         <div class="bd-well bd-fit">
-                            <div class="bd-fit-head"><b class="bd-fit-total"></b><small>vs stock</small></div>
+                            <div class="bd-fit-head"><b class="bd-fit-total"></b><small class="bd-fit-note">vs stock</small></div>
                             <div class="bd-lines bd-fit-rows"></div>
                         </div>
                         <div class="bd-well bd-lines bd-stats"></div>
@@ -173,6 +198,7 @@ export class Builder {
         this.fitWell = root.querySelector('.bd-fit')!
         this.fitTotal = root.querySelector('.bd-fit-total')!
         this.fitRows = root.querySelector('.bd-fit-rows')!
+        this.fitNote = root.querySelector('.bd-fit-note')!
         this.steps = {
             lap: root.querySelector<HTMLElement>('[data-step="lap"]') ?? undefined,
             car: root.querySelector<HTMLElement>('[data-step="car"]')!,
@@ -188,7 +214,7 @@ export class Builder {
         const rail = root.querySelector('.bd-rail')!
         let group: HTMLElement | null = null
         for (const { id, label, group: name } of categories) {
-            if (!name) continue
+            if (!name) continue // the steps, and the dock's settings
             if (group?.dataset.group !== name) {
                 group = document.createElement('div')
                 group.className = 'bd-group'
@@ -203,6 +229,19 @@ export class Builder {
             group.appendChild(row)
             this.rows.set(id, row)
         }
+
+        const dock = root.querySelector('.bd-dock')
+        for (const id of dock ? settings : []) {
+            const row = document.createElement('button')
+            row.type = 'button'
+            row.className = 'bd-row bd-setting'
+            row.innerHTML = `<span>${categories.find((c) => c.id === id)!.label}</span><b></b>`
+            row.addEventListener('click', () => this.setCategory(id))
+            dock!.appendChild(row)
+            this.docks.set(id, row)
+        }
+        // The frame rate on the sheet, while QUALITY is open
+        if (options.quality) setInterval(() => this.category === 'quality' && !this.root.classList.contains('is-hidden') && this.renderSheet(), 500)
 
         // One delegated listener set for the cards (they are re-rendered often)
         this.cardRow.addEventListener('click', (event) => {
@@ -279,7 +318,7 @@ export class Builder {
 
     setCategory(category: Category): void {
         this.category = category
-        if (category !== 'car' && category !== 'lap') this.partCategory = category
+        if (category !== 'car' && category !== 'lap' && !settings.includes(category)) this.partCategory = category
         this.setPreview(null)
         this.renderRail()
         this.rows.get(category)?.scrollIntoView({ block: 'nearest' }) // the rail scrolls on short screens
@@ -298,6 +337,7 @@ export class Builder {
     stepCard(step: number): void {
         if (this.category === 'lap') return this.stepLap(step)
         if (this.category === 'car') return this.stepCar(step)
+        if (this.category === 'quality') return this.stepQuality(step)
         const fitted = this.cards.findIndex((card) => card.fitted)
         const next = this.cards[(fitted + step + this.cards.length) % this.cards.length]
         if (next) this.apply(next.change)
@@ -306,6 +346,14 @@ export class Builder {
     private stepCar(step: number): void {
         const order = this.options.cars.map((car) => car.id)
         this.options.onSelectCar(order[(order.indexOf(this.car.id) + step + order.length) % order.length])
+    }
+
+    /** ← →: draw at the neighbouring quality (Auto first). */
+    private stepQuality(step: number): void {
+        const quality = this.options.quality
+        if (!quality) return
+        const at = modeOrder.indexOf(quality.mode())
+        quality.onPick(modeOrder[(at + step + modeOrder.length) % modeOrder.length])
     }
 
     /** ← →: load the neighbouring lap. */
@@ -322,6 +370,15 @@ export class Builder {
         if (change.lap) this.options.onSelectLap?.(change.lap)
         if (change.car) this.options.onSelectCar(change.car)
         if (change.build) this.options.onChange(change.build)
+        if (change.quality) this.options.quality?.onPick(change.quality)
+    }
+
+    /** After a quality change (a pick, or Auto stepping down): the dock, the cards, the sheet. */
+    refreshQuality(): void {
+        if (!this.car) return
+        this.renderRail()
+        if (this.category === 'quality') this.renderCards()
+        this.renderSheet()
     }
 
     private setPreview(change: Change | null): void {
@@ -333,9 +390,13 @@ export class Builder {
     // ------------------------------------------------------------------ render
 
     private renderRail(): void {
-        const on = this.category === 'lap' || this.category === 'car' ? this.category : 'parts'
+        const on = this.category === 'lap' || this.category === 'car' ? this.category : settings.includes(this.category) ? null : 'parts'
         for (const [name, button] of Object.entries(this.steps)) button?.classList.toggle('is-active', name === on)
         for (const [id, row] of this.rows) row.classList.toggle('is-active', id === this.category)
+        for (const [id, row] of this.docks) row.classList.toggle('is-active', id === this.category)
+        const quality = this.options.quality
+        const value = this.docks.get('quality')?.querySelector('b')
+        if (quality && value) value.textContent = quality.mode() === 'auto' ? 'Auto' : tiers[quality.mode() as keyof typeof tiers].name
         this.rows.get('cams')!.textContent = families[this.car.id].camLabel
     }
 
@@ -346,7 +407,7 @@ export class Builder {
         const fits =
             this.category === 'lap'
                 ? this.cards.map((card) => trackFit(this.car.id, this.build, this.lap(card.change.lap)!.mix).total) // the build on each lap
-                : mix && this.category !== 'car'
+                : mix && this.category !== 'car' && !settings.includes(this.category)
                   ? this.cards.map((card) => trackFit(this.car.id, { ...this.build, ...card.change.build }, mix).total)
                   : null
         const telling = !!fits && new Set(fits.map(percent)).size > 1
@@ -369,6 +430,8 @@ export class Builder {
             ? `<div class="bd-box is-paint">${card.swatches.map((color) => `<i style="background:${color}"></i>`).join('')}</div>`
             : card.outline
               ? `<div class="bd-box is-lap">${card.outline}</div>`
+              : card.meter !== undefined
+                ? `<div class="bd-box is-meter"><i class="bd-cells is-ink"><em style="width:${cellWidth(card.meter)}px"></em></i></div>`
               : `<div class="bd-box${card.cover ? ' is-cover' : ''}">${card.thumb ? `<img src="${card.thumb}" alt="" draggable="false">` : ''}</div>`
         const chips =
             card.custom && card.fitted
@@ -463,7 +526,35 @@ export class Builder {
                 return bombOrder.map((id) => part(bombs[id], `/ui/parts/arsenal-${id}.jpg`, bombs[id].price, build.bombs === id, { bombs: id }))
             case 'armor':
                 return armorOrder.map((id) => part(armors[id], `/ui/parts/${car}-armor-${id}.jpg`, armors[id].price, build.armor === id, { armor: id }))
+            case 'quality':
+                return this.qualityCards()
         }
+    }
+
+    /**
+     * The quality cards: Auto, then the tiers. Each one's meter is its GPU cost on this screen (its
+     * cost a megapixel × the pixels it draws here) against the dearest, and its tag the lines it draws.
+     */
+    private qualityCards(): Card[] {
+        const quality = this.options.quality
+        if (!quality) return []
+        const costOf = (tier: QualityTier) => tier.cost * tierPixels(tier)
+        const dearest = Math.max(...Object.values(tiers).map(costOf))
+        const meter = (tier: QualityTier) => Math.max(1, Math.round((16 * costOf(tier)) / dearest))
+        const mode = quality.mode()
+        const drawn = quality.tier()
+        return modeOrder.map((id) => {
+            const tier = id === 'auto' ? drawn : tiers[id]
+            return {
+                name: id === 'auto' ? 'Auto' : tier.name,
+                tagline: id === 'auto' ? 'Steps down by itself when the frame rate drops.' : tier.tagline,
+                meter: meter(tier),
+                tag: id === 'auto' ? tier.name : lines(tier),
+                price: null,
+                fitted: id === mode,
+                change: { quality: id },
+            }
+        })
     }
 
     /** Cards for one engine part: the whole engine with that part in, the other two as fitted. */
@@ -480,6 +571,36 @@ export class Builder {
         )
     }
 
+    /**
+     * QUALITY's sheet: the frame rate now, then what the shown tier draws (a hovered card's, else
+     * the one drawn). A hovered tier's changes are lit: white where it draws more, red where less.
+     */
+    private renderQualitySheet(hovered: QualityMode | undefined): void {
+        const quality = this.options.quality!
+        const drawn = quality.tier()
+        const shown = hovered ? (hovered === 'auto' ? drawn : tiers[hovered]) : drawn
+        this.trackName.style.display = this.fitWell.style.display = ''
+        this.trackName.textContent = hovered === 'auto' || (!hovered && quality.mode() === 'auto') ? `Auto · ${drawn.name}` : shown.name
+        this.fitTotal.textContent = String(Math.round(quality.frameRate()))
+        this.fitTotal.className = 'bd-fit-total'
+        const rows: [string, (tier: QualityTier) => string, (tier: QualityTier) => number][] = [
+            ['Resolution', (t) => lines(t), (t) => tierPixels(t)],
+            ['Glow', (t) => (t.bloom ? 'On' : 'Off'), (t) => +t.bloom],
+            ['Focus blur', (t) => (t.tilt ? 'On' : 'Off'), (t) => +t.tilt],
+            ['Lamp light', (t) => ({ all: 'All', player: 'Yours', none: 'None' })[t.lamps], (t) => ['none', 'player', 'all'].indexOf(t.lamps)],
+            ['Sun shadow', (t) => `${t.shadowMap / 1024}K`, (t) => t.shadowMap],
+            ['Contact shadow', (t) => (t.ao ? 'On' : 'Off'), (t) => +t.ao],
+            ['Dust', (t) => `${Math.round(t.dust * 100)}%`, (t) => t.dust],
+        ]
+        this.fitRows.innerHTML = rows
+            .map(([label, value, rank]) => {
+                const delta = rank(shown) - rank(drawn)
+                const tone = Math.abs(delta) < 1e-6 ? '' : delta > 0 ? 'is-up' : 'is-down'
+                return `<div class="bd-line"><span>${label}</span><b class="${tone}">${value(shown)}</b></div>`
+            })
+            .join('')
+    }
+
     private lap(id: string | undefined): LapOption | null {
         return this.options.laps?.find((lap) => lap.id === id) ?? null
     }
@@ -487,6 +608,10 @@ export class Builder {
     private renderSheet(): void {
         if (!this.car) return
         const preview = this.preview
+        const settingsOpen = settings.includes(this.category)
+        this.stats.style.display = settingsOpen ? 'none' : ''
+        this.fitNote.textContent = settingsOpen ? 'fps' : 'vs stock'
+        if (this.category === 'quality' && this.options.quality) return this.renderQualitySheet(preview?.quality)
         const target: Build = preview?.build ? { ...this.build, ...preview.build } : this.build
 
         // The lap it's judged on: a hovered lap card's, else the loaded one's (none on the proving grid)
@@ -547,6 +672,11 @@ function lapOutline(lap: LapOption): string {
         <path class="bd-lap-line" d="${d}" vector-effect="non-scaling-stroke"/>
         <path class="bd-lap-start" d="${tick}" vector-effect="non-scaling-stroke"/>
     </svg>`
+}
+
+/** A tier's lines on this screen, as a video size: 720P, 1080P, 2400P. */
+function lines(tier: QualityTier): string {
+    return `${Math.round(window.innerHeight * pixelRatio(tier, window.innerWidth, window.innerHeight))}p`
 }
 
 /** A part's card: what every catalogue part shares. */

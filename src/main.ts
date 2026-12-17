@@ -26,6 +26,7 @@ import { bestLap, COOL_DOWN_SPEED, Race, type LapRun } from './race/Race'
 import { Standings } from './race/Standings'
 import { FollowCamera } from './render/FollowCamera'
 import { TIME } from './render/DayCycle'
+import { AutoQuality, pickQuality, quality } from './render/quality'
 import { Stage, type StageView } from './render/Stage'
 import { Builder, engineCategories, type Category, type LapOption } from './ui/Builder'
 import { Curtain } from './ui/Curtain'
@@ -148,7 +149,7 @@ async function start() {
 
     let vehicle = new VehiclePhysics(physics, vehicles[carId], tires[build.tire], spawn.position)
     vehicle.moveTo(spawn.position, spawn.yaw)
-    let visual = new VehicleVisual(stage.scene, vehicle, { wake: true })
+    let visual = new VehicleVisual(stage.scene, vehicle, { wake: true, player: true })
     const camera = new FollowCamera(stage.camera, stage.renderer.domElement)
     /** Showroom camera: about 32° down onto the open deck (the paddock has no roof any more). */
     const GARAGE_PHI = Math.PI * 0.32
@@ -343,6 +344,13 @@ async function start() {
         const preview = lapPreview(def)
         return { ...preview, mix: Object.fromEntries(Object.entries(preview.mix).filter(([kind]) => terrains.includes(kind as Terrain))) }
     })
+    /** Quality's Auto: a tier down when the frame rate stays low, said on the pod. */
+    const autoQuality = new AutoQuality((tier) => {
+        stage.setQuality(tier)
+        builder.refreshQuality()
+        hud.notice(`AUTO QUALITY: ${tier.name.toUpperCase()}`, 4)
+    })
+    autoQuality.settle(6000) // the first frames compile the world's shaders
     const builder = new Builder(app, {
         cars: vehicleOrder.map((id) => vehicles[id]),
         track: world && mix ? { name: world.def.name, mix } : null,
@@ -359,6 +367,16 @@ async function start() {
             partsPreview = change
             void fitParts()
             previewArmor()
+        },
+        quality: {
+            mode: () => quality.mode,
+            tier: () => quality.tier,
+            frameRate: () => autoQuality.fps,
+            onPick: (mode) => {
+                stage.setQuality(pickQuality(mode))
+                autoQuality.settle()
+                builder.refreshQuality()
+            },
         },
     })
 
@@ -477,7 +495,7 @@ async function start() {
         debug?.dispose()
         vehicle = new VehiclePhysics(physics, spec, tires[nextBuild.tire], pose.position)
         vehicle.moveTo(pose.position, pose.yaw)
-        visual = new VehicleVisual(stage.scene, vehicle, { wake: true })
+        visual = new VehicleVisual(stage.scene, vehicle, { wake: true, player: true })
         livery = new Livery(body.object, id) // before setBody: the rig's knuckles leave the body tree
         visual.setBody(body.object)
         debug = createDebugPanel(vehicle) as DebugPane
@@ -636,6 +654,7 @@ async function start() {
     /** The paddock: car on the deck, showroom camera, builder open. Guests' cars leave the road. */
     function enterGarage() {
         mode = 'garage'
+        autoQuality.settle() // a new view: new shaders compiling for a moment
         for (const seat of seats) if (seat !== p1) unrig(seat)
         updateViews()
         seatsPanel.setVisible(true)
@@ -706,6 +725,7 @@ async function start() {
     /** Each split-screen view: a seat's camera in its rectangle of the screen (refreshed every frame). */
     let views: StageView[] = []
     function updateViews() {
+        autoQuality.settle() // more views or fewer: a new load, and new shaders for a moment
         const split = mode === 'drive' && seats.length > 1
         views = split ? seats.map((seat) => ({ camera: seat.camera.camera, rect: { x: 0, y: 0, w: 1, h: 1 }, focus: seat.camera.focusPoint, tilt: seat.view === 'iso' })) : []
         refreshViews()
@@ -904,6 +924,7 @@ async function start() {
     /** Out of the tent: onto the grid (a lap) or the proving start tile. Guests' cars join it. */
     function enterDrive() {
         mode = 'drive'
+        autoQuality.settle()
         camera.showroom = null
         camera.lookHeight = 0
         for (const seat of seats) applyDriveView(seat)
@@ -1157,6 +1178,7 @@ async function start() {
         hud.update(ticker.delta, ticker.elapsed, ticker.scale, camera.theta)
     })
     ticker.on(Phase.render, () => {
+        autoQuality.frame(performance.now())
         world?.track.marks?.flush(stage.renderer)
         world?.dust?.update(ticker.delta, stage.camera)
         refreshViews()

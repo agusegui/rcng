@@ -35,7 +35,7 @@ export async function rigCar(physics: Physics, scene: THREE.Scene, combatant: Co
 
     const vehicle = new VehiclePhysics(physics, spec, tires[build.tire], pose.position)
     vehicle.moveTo(pose.position, pose.yaw)
-    const visual = new VehicleVisual(scene, vehicle, { wake: true })
+    const visual = new VehicleVisual(scene, vehicle, { wake: true, player: true }) // a guest's: their own lamps light the road on Medium
     const livery = new Livery(body.object, car) // before setBody: the rig's knuckles leave the body tree
     visual.setBody(body.object)
     visual.setTire(tire.object)

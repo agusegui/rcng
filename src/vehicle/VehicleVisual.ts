@@ -68,14 +68,14 @@ export class VehicleVisual {
     /** With the day cycle: headlights, lenses and a beam (every car), on as the light goes. */
     private readonly lamps: CarLamps | null = null
 
-    /** `wake`: vortex trails behind it while boosted (the player's car). */
-    constructor(scene: THREE.Scene, private readonly vehicle: VehiclePhysics, options: { wake?: boolean } = {}) {
+    /** `wake`: vortex trails behind it while boosted; `player`: a driver's own car (both the player's). */
+    constructor(scene: THREE.Scene, private readonly vehicle: VehiclePhysics, options: { wake?: boolean; player?: boolean } = {}) {
         this.root.name = 'vehicle'
         scene.add(this.root)
         this.flame = new TurboFlame(vehicle)
         this.root.add(this.flame.group)
         this.wake = options.wake ? new TurboWake(vehicle) : null
-        if (TIME) this.lamps = new CarLamps(this.root)
+        if (TIME) this.lamps = new CarLamps(this.root, options.player)
         if (this.wake) scene.add(this.wake.mesh)
 
         vehicle.wheels.forEach((wheel) => {

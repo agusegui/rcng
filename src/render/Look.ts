@@ -1,8 +1,9 @@
 // The look pipeline (on unless ?look=0 or ?classic): post effects over one scene pass, each one
 // switchable at runtime so it can be judged and priced on its own (rcng.stage.look.set({ ao: true })).
-// Contact shadows (GTAO) are the costliest, so they wait for ?ao; tilt-shift is for the isometric
-// view and the paddock (Stage.setTilt), since in chase it blurs the road ahead. Split screen runs
-// one per view (Stage.setViews): the scene pass is drawn at the view's size, the grade is shared.
+// What's on comes from the quality tier (render/quality.ts, applied by Stage): contact shadows
+// (GTAO) are the costliest, so only Ultra (or ?ao) has them; tilt-shift is for the isometric view
+// and the paddock (Stage.setTilt), since in chase it blurs the road ahead. Split screen runs one
+// per view (Stage.setViews): the scene pass is drawn at the view's size, the grade is shared.
 //
 //   scene pass (no MSAA) ─┬─ GTAO (half res, normals rebuilt from depth) ── multiplied in
 //                         ├─ bloom (only what's brighter than white: lamps, flames, pops)
@@ -11,7 +12,6 @@
 //                         └─ tone map → FXAA (edges, since the pass has no MSAA)
 
 import * as THREE from 'three/webgpu'
-import { optIn } from '../core/flags'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js'
@@ -36,7 +36,7 @@ export class Look {
     /** The grade's saturation and colour balance (the day cycle cools and drains them at night). */
     saturation = uniform(1.12)
     tint = uniform(new THREE.Color(1.035, 1.0, 0.955))
-    readonly options: LookOptions = { ao: optIn('ao'), bloom: true, tilt: true, grade: true, aa: true }
+    readonly options: LookOptions = { ao: false, bloom: true, tilt: true, grade: true, aa: true }
     /** A split-screen view's size in device pixels: every pass draws at it, not the canvas's. */
     viewSize: { width: number; height: number } | null = null
     /** The passes' in-between textures (the blur's input, FXAA's), sized here in a view. */
@@ -46,13 +46,15 @@ export class Look {
     private readonly forward = new THREE.Vector3()
     private readonly toTarget = new THREE.Vector3()
 
-    /** `shared`: another view's look, whose strengths and grade this one follows (split screen). */
+    /** `options`: what's on (the quality tier's pick); `shared`: another view's look, whose strengths and grade this one follows (split screen). */
     constructor(
         renderer: THREE.WebGPURenderer,
         private readonly scene: THREE.Scene,
         private readonly camera: THREE.PerspectiveCamera,
+        options: Partial<LookOptions> = {},
         shared?: Look,
     ) {
+        Object.assign(this.options, options)
         if (shared) {
             this.aoStrength = shared.aoStrength
             this.tiltStrength = shared.tiltStrength

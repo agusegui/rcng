@@ -58,6 +58,7 @@ A build-your-car racing game, grown one validated slice at a time. Tyres, turbos
   - **Day and night** follow the system's light or dark mode. H steps through the system, the local hour, day, dusk, night and dawn, and remembers the pick. At night every car has headlights. Mars and the Moon keep their own skies.
   - **Dust:** loose ground thrown up by the wheels hangs in the air and drifts, so behind a pack the road is hard to see.
   - **Post:** bloom, a tilt-shift in the isometric view and the paddock, a colour grade, FXAA.
+  - **Quality:** the paddock's QUALITY dock picks Low, Medium, High or Ultra, or leaves it to Auto, which steps down on a slow machine. Every tier draws the same world.
 
 - **Rendering:** Three.js WebGPU (falls back to WebGL2).
 - **Physics:** Rapier raycast vehicle. The handling is ported from [folio-2025](https://github.com/brunosimon/folio-2025) by Bruno Simon (MIT, see `THIRD_PARTY_NOTICES.md`).
@@ -70,6 +71,7 @@ pnpm dev            # http://localhost:5173   (?debug tweak panel, ?map=mars|moo
                     #  ?rivals=0 drive alone, ?rivals=<car|name,…> pick them, ?peace weapons silent, ?mute,
                     #  ?view=chase|iso road camera, ?fps frame stats, ?ui=kit the HUD kit on a bench,
                     #  ?classic the look before slice 12, ?time=day|dusk|night|dawn|clock|cycle, ?ao contact shadows,
+                    #  ?quality=auto|low|medium|high|ultra a quality tier without saving it,
                     #  ?ground=0 ?trail=0 ?dust=0 ?look=0 one part of the look off, ?webgl the WebGL 2 fallback,
                     #  ?players=2|3|4 split screen: P2 on the arrows, P3 and P4 on pads 1 and 2)
 pnpm build          # typecheck + production build
@@ -305,7 +307,7 @@ Slice 12 keeps the low-poly shapes and works on the ground, the light and the ai
 - **Day and night** (`DayCycle.ts`): keyframed palettes for the sun, the sky's fill, the fog and the sky dome, blended as the day turns. With no `?time` it follows the system's light or dark mode and turns through dusk or dawn when that flips. `?time=clock` follows the local hour, and `?time=day|dusk|night|dawn`, a number (0–1) or `cycle[:seconds]` hold or run it. The light never goes out: at night a high blue moon, stars, the fog pulled in, and glowing marker caps. A world whose sky paints its own sun and moons keeps its light (`environment.cycle: false`: Mars, the Moon).
 - **Headlights** (`CarLamps.ts`): every car gets a spot lamp, lenses and a soft beam that the air shows only as much as it is thick.
 - **Dust** (`Dust.ts`): one pool of instanced puffs is thrown up by wheels on loose ground, lit by the sun, the sky and the lamps, with soft edges against the depth. Each puff adds to a haze grid that drifts with the wind and settles over about 30 s. The fog reads that haze along the view ray, so a pack ahead hides the road. Its cap of 0.8 keeps the ground showing. The same pool throws spray and foam in the ford and mud flecks.
-- **Post** (`Look.ts`): one scene pass, then bloom (only what's brighter than white), a tilt-shift in the isometric view and the paddock, a colour grade and FXAA. Contact shadows (GTAO) cost the most, so they wait for `?ao`. From the console: `rcng.stage.look.set({ bloom: false })`.
+- **Post** (`Look.ts`): one scene pass, then bloom (only what's brighter than white), a tilt-shift in the isometric view and the paddock, a colour grade and FXAA. Contact shadows (GTAO) cost the most, so only Ultra (or `?ao`) has them. From the console: `rcng.stage.look.set({ bloom: false })`.
 
 **Cost.** Timed on the development Mac at the start grid with four cars: frame times at 37 MP, where the GPU is the limit, divided per megapixel.
 
@@ -318,6 +320,19 @@ Slice 12 keeps the low-poly shapes and works on the ground, the light and the ai
 The parts, in ms per MP: the lamps, while lit, about 0.3; ground and trails 0.19; tilt-shift 0.19; bloom 0.05; dust about 0.04 where it hangs. On the CPU the dust takes 0.1–0.3 ms a frame. A lamp is one of the scene's lights only while it is lit, because a light at zero still costs every lit pixel. Joining or leaving rebuilds the lit materials, one frame of about 80 ms at dusk and dawn.
 
 `?look=0` alone costs more, not less, about 2.5 ms per MP: without the post, the scene draws with 4× MSAA under the dust's haze and the lamps. `?classic` is the light fallback.
+
+**Quality.** The paddock's QUALITY dock (under the rail) picks what each frame may cost (`src/render/quality.ts`). Every tier draws the same world: the trails, mounds, islands and the dust's haze are the lap, so they stay. Lower tiers draw fewer pixels and leave out the effects that cost the most. The pick is remembered (`rcng.quality`); `?quality=low` (and so on) picks one for a visit without saving it. Tiers switch at once, with no reload.
+
+| Tier | Pixels drawn | Post | Lamps that light the road | Sun shadow | Dust puffs | ms per MP, night |
+|---|---|---|---|---|---|---|
+| Low | about 1 MP | grade, FXAA | none (lenses and beams stay) | 1K | half | 0.96 |
+| Medium | about 2.1 MP (1080p) | + bloom | yours | 2K | ¾ | 1.11 |
+| High | the screen's own, up to 2× | + tilt-shift | every car's | 2K | all | 1.45 |
+| Ultra | as High | + contact shadows | every car's | 4K | all | 2.70 |
+
+Timed like the table above, with the race paused, at 34 MP. Ultra's extra cost is all contact shadows; the 4K sun shadow costs nothing measurable here. The cards' meters are these costs times the pixels each tier draws on your screen, and the sheet shows the frame rate while QUALITY is open. A canvas is never drawn wider or taller than 8192 px, the largest texture every GPU takes.
+
+**Auto** is the default. It starts at High (or where it last settled) and steps down a tier when most frames take longer than 27 ms (about 30 fps or less) for 4 s running; the pod says so. A single hitch never moves it. It never steps up by itself and never picks Ultra: picking Auto again starts it over from High.
 
 The day cycle, the tyre marks and the shore waves follow ideas from [folio-2025](https://github.com/brunosimon/folio-2025) (credited in `THIRD_PARTY_NOTICES.md`); the code is our own.
 
@@ -354,12 +369,12 @@ src/world      World (map engine entry), Tent (the paddock), Dust (puffs, spray,
 src/world/map  types (MapDef), Track, Terrain, Scenery; the look: groundLook + groundNoise (terrain detail, wet banks), trail, relief, TrackMarks (tyre marks), waterLook
 src/world/maps index (the lap registry), laps (each lap's outline, length and mix for the garage, without building it), redMesa — the first lap, mars — Mars Crater Run, moon — Moon Rift Run
 src/race       Race — the start, the clock, the flag; LapRun — one player's laps, gates, sectors and best lap; Standings — every car's progress, the running order, time gaps; PaceNotes — the lap as rally calls
-src/render     Stage (WebGPU renderer, lights, shadows, sky), FollowCamera (isometric, chase, showroom, shake), Look (post), DayCycle (day and night), air (lamps and dust, shared), soft (soft particle edges)
+src/render     Stage (WebGPU renderer, lights, shadows, sky), FollowCamera (isometric, chase, showroom, shake), Look (post), quality (the tiers and Auto), DayCycle (day and night), air (lamps and dust, shared), soft (soft particle edges)
 src/combat     Combat (weapons, rounds, bombs, blasts, damage, wrecks), Combatant, ArmsVisual (the arsenal on a car), Rivals (AI cars), Fx (tracers, smoke, sparks, folio fireballs), Sfx (WebAudio), Announcer (kill callouts)
 src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the engine hum, whine and tyre synth, on the audio thread), hall (the reverb)
 src/ui/kit     the dash kit: tokens.css (grid, radii, type, depth), skins (per car, with its pod palette), Sheet (SVG at 1:1), Eye, Tach, Pixels, ModeSwitch, Cells, CountWindow, icons, housings
 src/ui/hud     Hud (assembly), signals (engine → HUD contract), Pod, Nav (pace-note route), Console, TrackMap, WorldLayer (tags, lock, marker), messages, layout (1–4 seats), KeyStrip, Gallery (?ui=kit)
-src/ui         Builder (paddock, in the car's skin; its LAP step), SeatsPanel (split screen's players), Curtain (the lap switch's), Debug
+src/ui         Builder (paddock, in the car's skin; its LAP step and QUALITY dock), SeatsPanel (split screen's players), Curtain (the lap switch's), Debug
 src/data       vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), pad (sticks, rumble), parts, arsenal, paint, build — the game's tuning lives here
 art/           refs, palette, Blender build scripts (cars, rig, tyres, engines, arsenal), raw exports, .blend
 ```

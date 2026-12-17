@@ -12,6 +12,7 @@
 import * as THREE from 'three/webgpu'
 import { air, type Lamp } from '../render/air'
 import { daylight } from '../render/DayCycle'
+import { quality } from '../render/quality'
 import { softEdge } from '../render/soft'
 
 const { uniform, uv, float, length, smoothstep, positionGeometry, normalView, positionViewDirection, abs, dot, pow, clamp, color } = THREE.TSL
@@ -65,7 +66,11 @@ export class CarLamps implements Lamp {
     /** The lamps' place on the car (root space). */
     private readonly front = new THREE.Vector3(1.6, 0.8, 0)
 
-    constructor(private readonly root: THREE.Object3D) {
+    /** `player`: a driver's own car, whose lamp still lights the road on the Medium tier. */
+    constructor(
+        private readonly root: THREE.Object3D,
+        private readonly player = false,
+    ) {
         const { beam, head, tail } = parts()
         const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
         const t = clamp(positionGeometry.x.div(BEAM_LENGTH), 0, 1)
@@ -133,10 +138,12 @@ export class CarLamps implements Lamp {
         this.strength = lamps
         this.light.intensity = lamps * LIGHT
         const on = lamps > 0.02
-        // The lamp is one of the scene's lights only while lit: at 0 it would still cost every lit
-        // pixel (four cars, ~0.2 ms per megapixel). Joining or leaving rebuilds the lit materials, one
-        // frame of ~80 ms, at dusk and dawn (or H) only
-        this.light.visible = on
+        // The lamp is one of the scene's lights only while lit, and only where the tier lets it light
+        // the world (render/quality.ts): at 0 it would still cost every lit pixel (four cars, ~0.2 ms
+        // per megapixel). Joining or leaving rebuilds the lit materials, one frame of ~80 ms, at dusk
+        // and dawn (or H, or a tier change) only
+        const lights = quality.tier.lamps
+        this.light.visible = on && (lights === 'all' || (lights === 'player' && this.player))
         this.beam.visible = on
         for (const sprite of [...this.heads, ...this.tails]) sprite.visible = on
         const q = this.root.quaternion

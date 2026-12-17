@@ -3,6 +3,7 @@ import { lookPart, optIn } from '../core/flags'
 import type { EnvironmentDef } from '../world/map/types'
 import { DayCycle, TIME, type CycleHost } from './DayCycle'
 import { Look } from './Look'
+import { pixelRatio, quality, type QualityTier } from './quality'
 
 const { uniform } = THREE.TSL
 
@@ -41,6 +42,10 @@ export class Stage implements CycleHost {
     cycle: DayCycle | null = null
     /** The look pipeline (Look): post effects; null (?look=0, ?classic) draws the scene straight. */
     look: Look | null = null
+    /** What each frame may cost (render/quality.ts): pixels, post, shadow map. */
+    private tier: QualityTier = quality.tier
+    /** Whether the view wants focus blur (the isometric view and the paddock do; chase doesn't). */
+    private tiltView = true
     /** Screen-space shift of the view centre, as a fraction of the viewport (+x = right, +y = up). */
     private readonly framing = { x: 0, y: 0, targetX: 0, targetY: 0 }
     /** Split screen's views (null: the one full-screen view of `camera`). */
@@ -63,7 +68,7 @@ export class Stage implements CycleHost {
 
         this.sun.position.set(12, 24, 8)
         this.sun.castShadow = true
-        this.sun.shadow.mapSize.set(2048, 2048)
+        this.sun.shadow.mapSize.set(this.tier.shadowMap, this.tier.shadowMap)
         this.sun.shadow.bias = -0.0004
         this.sun.shadow.normalBias = 0.02
         const shadowCamera = this.sun.shadow.camera
@@ -83,13 +88,14 @@ export class Stage implements CycleHost {
         // has no MSAA (FXAA does the edges), so the canvas needs none either
         const look = lookPart('look')
         const renderer = new THREE.WebGPURenderer({ antialias: !look, powerPreference: 'high-performance', trackTimestamp: optIn('gpu'), forceWebGL: optIn('webgl') })
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+        renderer.setPixelRatio(pixelRatio(quality.tier, window.innerWidth, window.innerHeight))
         renderer.shadowMap.enabled = true
         renderer.shadowMap.type = THREE.PCFSoftShadowMap
         renderer.toneMapping = THREE.NeutralToneMapping
         await renderer.init()
         const stage = new Stage(renderer, container)
-        if (look) stage.look = new Look(renderer, stage.scene, stage.camera)
+        // ?ao: contact shadows whatever the tier (the look bench)
+        if (look) stage.look = new Look(renderer, stage.scene, stage.camera, { bloom: stage.tier.bloom, tilt: stage.tier.tilt, ao: stage.tier.ao || optIn('ao') })
         return stage
     }
 
@@ -211,7 +217,28 @@ export class Stage implements CycleHost {
      * chase, where it blurs the road ahead. Rebuilds the post chain only when it changes.
      */
     setTilt(on: boolean): void {
-        if (this.look && this.look.options.tilt !== on) this.look.set({ tilt: on })
+        this.tiltView = on
+        this.applyPost()
+    }
+
+    /** Draw at another quality tier: the pixels, the post chain and the shadow map change at once. */
+    setQuality(tier: QualityTier): void {
+        this.tier = tier
+        this.sun.shadow.mapSize.set(tier.shadowMap, tier.shadowMap) // the shadow node resizes its map
+        this.resize()
+        this.applyPost()
+    }
+
+    /** The post chain for the tier and the view (split screen's views fit theirs as they draw). */
+    private applyPost(): void {
+        if (this.look) this.fitLook(this.look, this.tiltView)
+    }
+
+    /** A look to the tier: glow, contact shadows, and focus blur if its view wants it. Rebuilt only on a change. */
+    private fitLook(look: Look, tilt: boolean): void {
+        const want = { bloom: this.tier.bloom, tilt: this.tier.tilt && tilt, ao: this.tier.ao || optIn('ao') }
+        const o = look.options
+        if (o.bloom !== want.bloom || o.tilt !== want.tilt || o.ao !== want.ao) look.set(want)
     }
 
     /** Keep the shadow frustum centered on the car instead of the whole map. */
@@ -232,11 +259,13 @@ export class Stage implements CycleHost {
         if (this.views) return
         if (this.look) this.look.viewSize = null
         this.resize()
+        this.applyPost() // the first view's blur was its own
     }
 
     resize(): void {
         const width = window.innerWidth
         const height = window.innerHeight
+        this.renderer.setPixelRatio(pixelRatio(this.tier, width, height))
         this.renderer.setSize(width, height)
         if (this.views) return // each view's camera takes its rectangle's shape as it draws
         this.camera.aspect = width / height
@@ -313,7 +342,7 @@ export class Stage implements CycleHost {
                 renderer.render(this.scene, camera)
                 continue
             }
-            if (look.options.tilt !== view.tilt) look.set({ tilt: view.tilt })
+            this.fitLook(look, view.tilt)
             look.viewSize = { width: Math.max(1, Math.floor(w * ratio)), height: Math.max(1, Math.floor(h * ratio)) }
             look.render(view.focus)
         }
@@ -327,7 +356,7 @@ export class Stage implements CycleHost {
     private lookFor(camera: THREE.PerspectiveCamera): Look | null {
         if (!this.look || camera === this.camera) return this.look
         let look = this.viewLooks.get(camera)
-        if (!look) this.viewLooks.set(camera, (look = new Look(this.renderer, this.scene, camera, this.look)))
+        if (!look) this.viewLooks.set(camera, (look = new Look(this.renderer, this.scene, camera, {}, this.look)))
         return look
     }
 }
