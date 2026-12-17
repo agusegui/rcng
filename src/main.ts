@@ -131,7 +131,7 @@ async function start() {
 
     let vehicle = new VehiclePhysics(physics, vehicles[carId], tires[build.tire], spawn.position)
     vehicle.moveTo(spawn.position, spawn.yaw)
-    let visual = new VehicleVisual(stage.scene, vehicle)
+    let visual = new VehicleVisual(stage.scene, vehicle, { wake: true })
     const camera = new FollowCamera(stage.camera, stage.renderer.domElement)
     /** Showroom camera: about 32° down onto the open deck (the paddock has no roof any more). */
     const GARAGE_PHI = Math.PI * 0.32
@@ -378,7 +378,7 @@ async function start() {
         debug?.dispose()
         vehicle = new VehiclePhysics(physics, spec, tires[nextBuild.tire], pose.position)
         vehicle.moveTo(pose.position, pose.yaw)
-        visual = new VehicleVisual(stage.scene, vehicle)
+        visual = new VehicleVisual(stage.scene, vehicle, { wake: true })
         livery = new Livery(body.object, id) // before setBody: the rig's knuckles leave the body tree
         visual.setBody(body.object)
         debug = createDebugPanel(vehicle) as DebugPane
@@ -730,6 +730,7 @@ async function start() {
     ticker.on(Phase.camera, () => {
         stage.updateFraming(ticker.delta)
         camera.look(inputs.look.x, inputs.look.y, ticker.delta)
+        camera.boost = mode === 'drive' ? vehicle.boostLevel : 0
         camera.update(cameraTarget(ticker.delta), ticker.delta, travel)
         stage.followShadow(mode === 'drive' ? camera.focusPoint : vehicle.position)
     })

@@ -14,7 +14,8 @@
 // The engine bay: the body's `<id>_hood` node is an empty pivot on the hinge (its mesh is a
 // child, so the optimiser's quantised TRS lives there); opening turns the pivot about its
 // local z. The fitted engine, turbo and plumbing ride in a PartsVisual mount on the root,
-// and the turbo's exhaust tips sit on the tail.
+// and the turbo's exhaust tips sit on the tail. A turbo charge burns out of those tips
+// (TurboFx), and behind the player's car vortex trails peel off the body while it's boosted.
 
 import * as THREE from 'three/webgpu'
 import { clamp } from '../core/maths'
@@ -24,6 +25,7 @@ import type { TurboSpec } from '../data/parts'
 import type { VehicleControls, VehiclePhysics } from '../physics/VehiclePhysics'
 import { PartsVisual } from './PartsVisual'
 import { SuspensionRig } from './SuspensionRig'
+import { TurboFlame, TurboWake } from './TurboFx'
 
 interface VisualWheel {
     container: THREE.Group
@@ -35,6 +37,7 @@ interface VisualWheel {
 }
 
 const kingpin = new THREE.Vector3()
+const travel = new THREE.Vector3()
 /** Extra spin (rad per scaled second) of a driven wheel at full slip and full throttle. */
 const WHEELSPIN = 22
 
@@ -58,10 +61,17 @@ export class VehicleVisual {
     private hoodAngle = 0
     private hoodTarget = 0
     private parts: PartsVisual | null = null
+    private readonly flame: TurboFlame
+    private readonly wake: TurboWake | null
 
-    constructor(scene: THREE.Scene, private readonly vehicle: VehiclePhysics) {
+    /** `wake`: vortex trails behind it while boosted (the player's car). */
+    constructor(scene: THREE.Scene, private readonly vehicle: VehiclePhysics, options: { wake?: boolean } = {}) {
         this.root.name = 'vehicle'
         scene.add(this.root)
+        this.flame = new TurboFlame(vehicle)
+        this.root.add(this.flame.group)
+        this.wake = options.wake ? new TurboWake(vehicle) : null
+        if (this.wake) scene.add(this.wake.mesh)
 
         vehicle.wheels.forEach((wheel) => {
             const container = new THREE.Group()
@@ -85,6 +95,7 @@ export class VehicleVisual {
 
         this.body = object
         this.root.add(object)
+        this.wake?.fit(object)
         this.rig = SuspensionRig.from(object)
         this.hood = object.getObjectByName(`${this.vehicle.spec.id}_hood`) ?? null
         if (this.hood) this.hood.rotation.z = this.hoodAngle
@@ -116,6 +127,8 @@ export class VehicleVisual {
     }
 
     dispose(): void {
+        this.flame.dispose()
+        this.wake?.dispose()
         this.root.removeFromParent()
     }
 
@@ -162,6 +175,8 @@ export class VehicleVisual {
             this.hood.rotation.z = this.hoodAngle
         }
         this.parts?.update(ticker.deltaScaled, Math.max(controls.accelerating, controls.boosting))
+        this.flame.update(ticker.delta)
+        this.wake?.update(ticker.delta, travel.copy(vehicle.velocity).divideScalar(Math.max(ticker.delta, 1e-4)))
 
         // Roll by the distance travelled this frame; wheels lock while braking in place. A driven
         // wheel that can't hold its pull spins on past that (the 2H pair in sand, say).

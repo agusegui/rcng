@@ -20,6 +20,8 @@ export interface IsoView {
 
 /** The lens everywhere but the isometric view. */
 const BASE_FOV = 40
+/** How much wider the lens opens at full turbo boost (fraction of its angle). */
+const BOOST_FOV = 0.12
 
 export class FollowCamera {
     /** Polar angle from +Y. Folio uses ≈0.27π. */
@@ -48,6 +50,8 @@ export class FollowCamera {
     showroom: { heading: number; swayRange: number } | null = null
     /** Height above the target the camera looks at. */
     lookHeight = 0
+    /** The followed car's turbo boost (0..1): the lens opens a little with it. */
+    boost = 0
     private manualUntil = 0
     private glide: { phi: number; radius: number; until: number } | null = null
     private clock = 0
@@ -158,7 +162,7 @@ export class FollowCamera {
             const radius = this.iso.radius * this.isoZoom * (1 + clamp(speed / 45, 0, 1) * 0.18)
             this.radius += (radius - this.radius) * damp(1.2, dt)
         }
-        const fov = this.iso ? this.iso.fov : BASE_FOV
+        const fov = (this.iso ? this.iso.fov : BASE_FOV) * (1 + BOOST_FOV * this.boost)
         if (Math.abs(this.camera.fov - fov) > 0.01) {
             this.camera.fov += (fov - this.camera.fov) * damp(4, dt)
             if (Math.abs(this.camera.fov - fov) < 0.02) this.camera.fov = fov
