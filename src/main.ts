@@ -176,6 +176,7 @@ async function start() {
     // ------------------------------------------------------------------ car voices
     const carAudio = new CarAudio(combat.sfx)
     const music = new Music(combat.sfx)
+    music.setLap(MAP === 'proving' ? redMesa.id : MAP) // the proving grid plays the first lap's song
     let playerVoice = voiceProfile(carId, build.engine, turbos[build.turbo])
     /** Rivals run their family's stock engine and blower. */
     const rivalVoices = new Map<VehicleId, VoiceProfile>()

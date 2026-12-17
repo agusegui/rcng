@@ -59,6 +59,11 @@ export class Sfx {
         this.loadClips(context)
     }
 
+    /** Meme mode: the voice reactions on, in the meme pack (Red Mesa's soundtrack follows it). */
+    get meme(): boolean {
+        return this.voices && PACK === 'meme'
+    }
+
     /** A voice reaction is playing (the soundtrack dips under it). */
     get talking(): boolean {
         return this.speaking !== null

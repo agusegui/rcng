@@ -96,7 +96,7 @@ pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 | Fire rockets (hold: tube after tube) | E or K | R1 (RB) |
 | Drop a bomb | Q or L | L1 (LB) |
 | Mute | M | |
-| Voice reactions off / on (remembered) | N | |
+| Voice reactions (meme mode) off / on (remembered) | N | |
 | Music off / on (remembered) | Y | |
 | Time of day: system → local hour → day → dusk → night → dawn (remembered) | H | |
 | Next car | V, or ‹ › in the paddock header | |
@@ -303,7 +303,17 @@ M mutes all of it.
 
 ## Music
 
-The soundtrack is the files in `src/audio/music/` (mp3, ogg or m4a), played in file-name order. The first is "La Concha de Tu Madrea". A track starts from the top at the green light: silence on the grid, then the song with GO. Each race takes the next track, and the list loops until a restart or the paddock fades it out. On the proving grid it starts as you drive out. It streams through an `<audio>` element into the mix's master, so M mutes it with everything else, and Y turns just the music off and on (remembered as `rcng.music`). It sits about 7 dB under the voice reactions and dips another 8 dB while one speaks (`src/data/music.ts`). Tracks go in without tags or cover art: the repo is public, and a song's tags can carry an account name.
+Each lap has its own song (`src/data/music.ts`; the files are in `src/audio/music/`):
+
+| Lap | Song |
+|---|---|
+| Red Mesa Loop | "Dust and Dynamite"; in meme mode, "La Concha de Tu Madrea" |
+| Mars Crater Run | "Martian Shuffle" |
+| Moon Rift Run | "Siren in the Void" |
+
+Meme mode is the voice reactions on, in the meme pack: N turns both off and on, and it swaps Red Mesa's song mid-race. The proving grid plays Red Mesa's song.
+
+A song starts from the top at the green light: the grid is silent, the song comes in with GO. It loops until a restart or the paddock fades it out. On the proving grid it starts as you drive out. It streams through an `<audio>` element into the mix's master, so M mutes it with everything else. Y turns just the music off and on (remembered as `rcng.music`). Each song is trimmed to the same loudness (its LUFS is in `music.loudness`). They sit about 7 dB under the voice reactions and dip another 8 dB while one speaks. Songs go in without tags or cover art: the repo is public, and a song's tags can carry an account name.
 
 ## The look
 
@@ -380,11 +390,11 @@ src/world/maps index (the lap registry), laps (each lap's outline, length and mi
 src/race       Race — the start, the clock, the flag; LapRun — one player's laps, gates, sectors and best lap; Standings — every car's progress, the running order, time gaps; PaceNotes — the lap as rally calls
 src/render     Stage (WebGPU renderer, lights, shadows, sky), FollowCamera (isometric, chase, showroom, shake), cameraViews (the road views' settings), Look (post), quality (the tiers and Auto), DayCycle (day and night), air (lamps and dust, shared), soft (soft particle edges)
 src/combat     Combat (weapons, rounds, bombs, blasts, damage, wrecks), Combatant, ArmsVisual (the arsenal on a car), Rivals (AI cars), Fx (tracers, smoke, sparks, folio fireballs), Sfx (WebAudio), Announcer (kill callouts)
-src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the engine hum, whine and tyre synth, on the audio thread), hall (the reverb), Music (the soundtrack; tracks in music/)
+src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the engine hum, whine and tyre synth, on the audio thread), hall (the reverb), Music (each lap's song; the files in music/)
 src/ui/kit     the dash kit: tokens.css (grid, radii, type, depth), skins (per car, with its pod palette), Sheet (SVG at 1:1), Eye, Tach, Pixels, ModeSwitch, Cells, CountWindow, icons, housings
 src/ui/hud     Hud (assembly), signals (engine → HUD contract), Pod, Nav (pace-note route), Console, TrackMap, WorldLayer (tags, lock, marker), messages, layout (1–4 seats), KeyStrip, Gallery (?ui=kit)
 src/ui         Builder (paddock, in the car's skin; its LAP step and QUALITY dock), CameraPanel (Esc on the road), SeatsPanel (split screen's players), Curtain (the lap switch's), Debug
-src/data       vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), music (the soundtrack's mix), pad (sticks, rumble), parts, arsenal, paint, build — the game's tuning lives here
+src/data       vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), music (each lap's song, the mix), pad (sticks, rumble), parts, arsenal, paint, build — the game's tuning lives here
 art/           refs, palette, Blender build scripts (cars, rig, tyres, engines, arsenal), raw exports, .blend
 ```
 
