@@ -35,8 +35,14 @@ export type CombatEvents = {
     hit: [target: Combatant, by: Combatant | null, amount: number]
     wreck: [victim: Combatant, by: Combatant | null]
     respawn: [combatant: Combatant]
-    /** The player's view shook by `amount` (0..1): main.ts rumbles the pad with it. */
-    jolt: [amount: number]
+    /** A player's view shook by `amount` (0..1): main.ts rumbles that seat's pad with it. */
+    jolt: [amount: number, combatant: Combatant]
+}
+
+/** A player at the screen: their car, and their camera (it shakes with what hits them; the fight is heard from it). */
+export interface CombatView {
+    combatant: Combatant
+    camera: FollowCamera
 }
 
 interface Bullet extends Tracer {
@@ -124,6 +130,8 @@ export class Combat {
     active = false
     /** Called when a wreck's time is up: put the car back on the road. */
     respawner: (combatant: Combatant) => void = () => {}
+    /** The players' views, one per seat. */
+    views: CombatView[] = []
 
     private weapons: THREE.Object3D | null = null
     private readonly bullets: Bullet[] = []
@@ -140,7 +148,6 @@ export class Combat {
     constructor(
         private readonly physics: Physics,
         private readonly scene: THREE.Scene,
-        private readonly camera: FollowCamera,
         /** ?peace: the arsenal stays bolted on but never fires. */
         readonly peaceful = false,
     ) {
@@ -157,8 +164,10 @@ export class Combat {
         if (!this.combatants.includes(combatant)) this.combatants.push(combatant)
     }
 
-    get player(): Combatant | undefined {
-        return this.combatants.find((c) => c.isPlayer)
+    /** Out of the fight (a rival benched for a player's car). */
+    remove(combatant: Combatant): void {
+        const index = this.combatants.indexOf(combatant)
+        if (index >= 0) this.combatants.splice(index, 1)
     }
 
     /** Everything back to the start: no rounds in the air, no bombs down, every car whole. */
@@ -358,7 +367,7 @@ export class Combat {
         this.fx.whiff(position, linvel.multiplyScalar(0.8))
         if (c.arms?.ejectWorld(position, offset)) this.fx.casing(position, offset.multiplyScalar(2.2).add(linvel))
         this.sfx.shot(spec.id, this.near(position))
-        if (c.isPlayer) this.jolt(0.035)
+        if (c.isPlayer) this.jolt(c, 0.035)
     }
 
     private flyBullets(dts: number): void {
@@ -463,7 +472,7 @@ export class Combat {
         })
         for (let i = 0; i < 5; i++) this.fx.exhaust(position, local.copy(forward).multiplyScalar(-3 - Math.random() * 3).add(linvel), true)
         this.sfx.rocket(this.near(position))
-        if (c.isPlayer) this.jolt(0.12)
+        if (c.isPlayer) this.jolt(c, 0.12)
     }
 
     private flyRockets(dts: number): void {
@@ -711,8 +720,9 @@ export class Combat {
         const ground = this.physics.world.castRay(this.ray, 4, true, undefined, undefined, undefined, undefined, (collider) => !collider.parent()?.isDynamic())
         this.fx.explosion(at, blast.size, ground ? at.y + 0.5 - ground.timeOfImpact : at.y - 0.6)
         this.sfx.boom(blast.size, this.near(at))
-        const player = this.player
-        if (player?.vehicle) this.jolt(clamp(1.15 - player.position.distanceTo(at) / 28, 0, 1) * clamp(blast.size / 1.6, 0.35, 1))
+        for (const { combatant: player } of this.views) {
+            if (player.vehicle) this.jolt(player, clamp(1.15 - player.position.distanceTo(at) / 28, 0, 1) * clamp(blast.size / 1.6, 0.35, 1))
+        }
 
         for (const c of this.combatants) {
             if (!c.vehicle) continue
@@ -739,11 +749,12 @@ export class Combat {
         }
     }
 
-    /** The player's view shakes, and the pad with it (`jolt`). */
-    private jolt(amount: number): void {
-        if (amount <= 0) return
-        this.camera.shake(amount)
-        this.events.emit('jolt', amount)
+    /** A player's view shakes, and their pad with it (`jolt`). */
+    private jolt(c: Combatant, amount: number): void {
+        const view = this.views.find((v) => v.combatant === c)
+        if (amount <= 0 || !view) return
+        view.camera.shake(amount)
+        this.events.emit('jolt', amount, c)
     }
 
     /** Hull damage, after armour. Shielded cars and wrecks take none. */
@@ -803,15 +814,19 @@ export class Combat {
         this.hurt(rammer, base * 0.35, rammed)
         this.sfx.clank(this.near(rammed.position))
         this.fx.impact(position.copy(rammed.position).add(rammer.position).multiplyScalar(0.5).addScaledVector(UP, 0.3), local, true)
-        if (rammed.isPlayer || rammer.isPlayer) this.jolt(0.25)
+        if (rammed.isPlayer) this.jolt(rammed, 0.25)
+        if (rammer.isPlayer) this.jolt(rammer, 0.25)
     }
 
     /**
-     * 1 at the listener, fading out by 60 m. The player hears from the point the camera looks
+     * 1 at the listener, fading out by 60 m. A player hears from the point their camera looks
      * at, not the camera itself: the isometric view sits ~55 m out, which would mute everything.
+     * Split screen shares one speaker: the nearest player's ears.
      */
     private near(at: THREE.Vector3): number {
-        return clamp(1 - at.distanceTo(this.camera.focusPoint) / 60, 0, 1) ** 1.4
+        let nearest = Infinity
+        for (const view of this.views) nearest = Math.min(nearest, at.distanceTo(view.camera.focusPoint))
+        return clamp(1 - nearest / 60, 0, 1) ** 1.4
     }
 }
 

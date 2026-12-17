@@ -6,7 +6,7 @@ import { ArmsVisual } from './combat/ArmsVisual'
 import { Combat } from './combat/Combat'
 import { Combatant } from './combat/Combatant'
 import { pickRivals, Rivals } from './combat/Rivals'
-import { Inputs } from './core/Inputs'
+import { Inputs, type InputSource } from './core/Inputs'
 import { damp } from './core/maths'
 import { Rumble } from './core/Rumble'
 import { Phase, Ticker } from './core/Ticker'
@@ -16,24 +16,29 @@ import { paintCells } from './data/paint'
 import { engineTune, families, stockEngine } from './data/engines'
 import { shocks, turboCharges, turbos } from './data/parts'
 import { tireOrder, tires, type TireId } from './data/tires'
+import type { SurfaceId } from './data/surfaces'
 import { vehicleOrder, vehicles, type VehicleId } from './data/vehicles'
 import { callouts } from './data/callouts'
 import { voiceProfile, type VoiceProfile } from './data/voices'
 import { Physics } from './physics/Physics'
 import { VehiclePhysics, type VehicleControls } from './physics/VehiclePhysics'
-import { bestLap, COOL_DOWN_SPEED, Race } from './race/Race'
+import { bestLap, COOL_DOWN_SPEED, Race, type LapRun } from './race/Race'
 import { Standings } from './race/Standings'
 import { FollowCamera } from './render/FollowCamera'
 import { TIME } from './render/DayCycle'
-import { Stage } from './render/Stage'
+import { Stage, type StageView } from './render/Stage'
 import { Builder, engineCategories, type Category, type LapOption } from './ui/Builder'
 import { Curtain } from './ui/Curtain'
 import { createDebugPanel } from './ui/Debug'
-import { Hud } from './ui/hud/Hud'
+import { Hud, type Seat as HudSeat } from './ui/hud/Hud'
+import type { StripKind } from './ui/hud/KeyStrip'
+import { playerColors } from './ui/kit/skins'
+import { SeatsPanel } from './ui/SeatsPanel'
 import { loadArsenal, loadBody, loadEngines, loadTire, loadWeapons } from './vehicle/assets'
 import { fitCheck } from './vehicle/fitCheck'
 import { Livery } from './vehicle/Livery'
 import { Player } from './vehicle/Player'
+import { rigCar, type CarRig } from './vehicle/rigCar'
 import { VehicleVisual } from './vehicle/VehicleVisual'
 import { maps } from './world/maps'
 import { lapPreview } from './world/maps/laps'
@@ -46,6 +51,7 @@ import { World } from './world/World'
 // Default: the lap last picked in the garage's lap step, else Red Mesa. `?map=` isn't saved.
 // ?mode=drive skips the paddock and starts on the grid.
 // ?rivals=0 drives alone; ?peace keeps the arsenal bolted on but silent; ?mute starts muted.
+// ?players=2…4 opens with that many at the screen (P2 on the keyboard's right half, P3 and P4 on pads).
 const params = new URLSearchParams(location.search)
 /** The lap picked in the garage. */
 const MAP_KEY = 'rcng.map'
@@ -72,6 +78,16 @@ const ISO = { phi: Math.PI * 0.28, radius: 54, fov: 22 }
 const CHASE_RADIUS = 13
 
 type Mode = 'garage' | 'drive'
+
+/** Split screen: at most four at the screen, and the field is always four cars (a rival sits out for each player). */
+const MAX_SEATS = 4
+const FIELD = 4
+/** Set (this tab only): who else was at the screen, so a lap switch's reload keeps them. */
+const SEATS_KEY = 'rcng.seats'
+interface GuestSave {
+    car: VehicleId
+    source: InputSource
+}
 
 function initialMap(): string {
     let asked = params.get('map')
@@ -150,7 +166,7 @@ async function start() {
         : null
 
     // ------------------------------------------------------------------ combat
-    const combat = new Combat(physics, stage.scene, camera, params.has('peace'))
+    const combat = new Combat(physics, stage.scene, params.has('peace'))
     const me = new Combatant('You', carId, true, '#e0241b')
     me.setLoadout(buildLoadout(build))
     me.bind(vehicle, visual, null, livery.material)
@@ -165,10 +181,83 @@ async function start() {
     const cameraRight = new THREE.Vector3()
 
     // ------------------------------------------------------------------ race + HUD
-    const race = world ? new Race(world.track, world.def.id, carId, me.id) : null
+    const race = world ? new Race(world.track, world.def.id) : null
     /** Everyone's progress round the lap: the running order on the pod and the console. */
     const standings = world ? new Standings(world.track.length) : null
-    const hud = new Hud(app, [{ combatant: me, camera: stage.camera, device: () => inputs.device }], {
+
+    // ------------------------------------------------------------------ seats
+    // Who's at the screen. P1 (seats[0]) drives the garage's car, with the keyboard and every pad no
+    // one else holds. Split screen: up to three more join in the paddock, each with a pad of their
+    // own, or on the keyboard's right half (P). A guest picks a car and races its saved build: the
+    // car is built at the green flag's grid and taken away back in the paddock. Each seat has its own
+    // camera and view, controls, rumble, run round the lap, and place on the grid.
+    const rumble = new Rumble(inputs)
+    interface Seat {
+        inputs: Inputs
+        player: Player
+        rumble: Rumble
+        camera: FollowCamera
+        combatant: Combatant
+        run: LapRun | null
+        /** The car on the road (P1's is the garage's; a guest's is null in the paddock). */
+        readonly vehicle: VehiclePhysics | null
+        readonly visual: VehicleVisual | null
+        readonly voice: VoiceProfile | null
+        /** The car picked: P1's in the garage, a guest's on the seats panel. */
+        readonly car: VehicleId
+        /** A guest's: its car on the road, and the pick it's waiting to build. */
+        rig: CarRig | null
+        pick: VehicleId
+        travel: THREE.Vector3
+        airborne: number
+        view: DriveView
+        /** Held on the grid, and the cruise after the flag: this seat's own controls objects. */
+        hold: VehicleControls
+        cool: VehicleControls
+        /** Unsubscribes from the seat's run. */
+        off: (() => void)[]
+    }
+    const newControls = (): VehicleControls => ({ accelerating: 0, steering: 0, braking: 1, boosting: 0, suspensions: ['low', 'low', 'low', 'low'] })
+    const p1: Seat = {
+        inputs,
+        player,
+        rumble,
+        camera,
+        combatant: me,
+        run: race?.addRun(me.id, carId) ?? null,
+        get vehicle() {
+            return vehicle
+        },
+        get visual() {
+            return visual
+        },
+        get voice() {
+            return playerVoice
+        },
+        get car() {
+            return carId
+        },
+        rig: null,
+        pick: carId,
+        travel: new THREE.Vector3(),
+        airborne: 0,
+        view: 'iso',
+        hold: newControls(),
+        cool: newControls(),
+        off: [],
+    }
+    const seats: Seat[] = [p1]
+    const seatOf = (c: Combatant | null) => seats.find((seat) => seat.combatant === c)
+    /** What a seat's key strip shows: its pad's buttons, or its half of the keyboard. */
+    const stripOf = (seat: Seat): StripKind => {
+        if (seat.inputs.device !== 'keys') return seat.inputs.device
+        return seat.inputs.source.keys === 'left' ? 'keys-left' : seat.inputs.source.keys === 'right' ? 'keys-right' : 'keys'
+    }
+    const hudSeat = (seat: Seat): HudSeat => ({ combatant: seat.combatant, camera: seat.camera.camera, device: () => seat.inputs.device, strip: () => stripOf(seat), run: seat.run })
+    // The fight is felt and heard from the players' views (P1's alone until someone joins)
+    combat.views = [{ combatant: me, camera }]
+
+    const hud = new Hud(app, [hudSeat(p1)], {
         combat,
         race,
         track: world?.track ?? null,
@@ -188,45 +277,45 @@ async function start() {
     // Rumble follows the player's view shaking (shots, rockets, blasts, rams), hits taken,
     // landings and the transfer case's clunk. The message line says when a pad comes and goes. It
     // also says when the game is silent: a pad press can't start the browser's audio, only a
-    // click or a key can.
-    const rumble = new Rumble(inputs)
-    combat.events.on('jolt', (amount) => rumble.jolt(amount))
+    // click or a key can. Each seat's pad feels its own car.
+    combat.events.on('jolt', (amount, c) => seatOf(c)?.rumble.jolt(amount))
     combat.events.on('hit', (target, _by, amount) => {
         // A round (3.5) is a tap and a rocket (16) a punch. Sprayed at 15 a second, it's a steady buzz, not a roar.
-        if (target === me) rumble.add(Math.min(0.5, amount / 40), Math.min(0.5, 0.06 + amount / 25))
+        seatOf(target)?.rumble.add(Math.min(0.5, amount / 40), Math.min(0.5, 0.06 + amount / 25))
     })
     window.addEventListener('gamepadconnected', ({ gamepad }) => {
         if (gamepad.mapping !== 'standard') return hud.notice('PAD: TRY CHROME', 4)
         const silent = !combat.sfx.muted && combat.sfx.bus?.context.state !== 'running'
         hud.notice(silent ? 'CLICK FOR SOUND' : 'CONTROLLER ON', silent ? 4 : 2.4)
     })
+    // A player's pad unplugged keeps its seat: the same pad plugged back in drives it again
     window.addEventListener('gamepaddisconnected', ({ gamepad }) => {
-        if (gamepad.mapping === 'standard') hud.notice('CONTROLLER OFF')
+        const owner = seats.findIndex((seat) => seat.inputs.source.pad === gamepad.index)
+        if (gamepad.mapping === 'standard') hud.notice(owner > 0 ? `P${owner + 1} CONTROLLER OFF` : 'CONTROLLER OFF')
     })
-    /** Seconds with no wheel on the ground: a jump's landing is felt by how long it flew. */
-    let airborne = 0
-
     /**
      * Turbo charges: a whoosh when one lights, the HUD's lamps flash red on an empty tank; where
      * there's no lap they trickle back. Drive-mode shifts: the transfer case's clunk (the HUD's
      * lamps read the shift from the car).
      */
-    function wireCharges(): void {
-        vehicle.chargeRegen = world ? 0 : turboCharges.regen
-        vehicle.onCharge = (lit) => {
-            hud.flashCharge(lit ? 'lit' : 'empty')
+    function wireCharges(seat: Seat = p1): void {
+        const car = seat.vehicle
+        if (!car) return
+        car.chargeRegen = world ? 0 : turboCharges.regen
+        car.onCharge = (lit) => {
+            hud.flashCharge(lit ? 'lit' : 'empty', seats.indexOf(seat))
             if (lit) combat.sfx.turbo()
             else combat.sfx.dry()
         }
-        vehicle.onShift = (driveMode) => {
+        car.onShift = (driveMode) => {
             combat.sfx.shift(driveMode === 'low')
-            rumble.add(0.15, 0.1)
+            seat.rumble.add(0.15, 0.1)
         }
     }
     wireCharges()
     const rivals = params.get('rivals') === '0' ? null : new Rivals(physics, stage.scene, combat, world?.track ?? null)
     void rivals?.spawn(
-        pickRivals(carId, vehicleOrder, 3, (params.get('rivals') ?? '').toLowerCase().split(',').filter(Boolean)),
+        pickRivals(carId, vehicleOrder, FIELD - 1, (params.get('rivals') ?? '').toLowerCase().split(',').filter(Boolean)),
         world ? [1, 2, 3].map((slot) => world.gridPose(slot)) : PROVING_DUMMIES,
     ).then(() => exposeDev())
 
@@ -272,6 +361,15 @@ async function start() {
             previewArmor()
         },
     })
+
+    /** Split screen's seats on the paddock floor: who's at the screen, a guest's car, + a player. */
+    const seatsPanel = new SeatsPanel(app, {
+        onStep: (index, step) => seats[index] && stepGuestCar(seats[index], step),
+        onLeave: (index) => seats[index] && removeSeat(seats[index]),
+        onAdd: () => void addSeat({ keys: 'right', pad: null }),
+    })
+    // Split screen draws the world once per view: the dust's puffs turn to face each camera
+    stage.onView = (view) => world?.dust?.face(view)
 
     /**
      * A lap picked in the garage: remember it and reload into that world's paddock behind the
@@ -396,7 +494,8 @@ async function start() {
         carAudio.blip() // the new car's engine catches
         void mountArms()
         showBay(builder.currentCategory)
-        race?.setProfile(id)
+        p1.run?.setProfile(id)
+        race?.reset() // a new car is back on the grid
         if (mode === 'drive' && world && camera.chase) camera.lookAlong(Math.cos(pose.yaw), -Math.sin(pose.yaw))
         exposeDev()
     }
@@ -405,19 +504,16 @@ async function start() {
     if (world && race) {
         document.body.classList.add('has-race')
         race.events.on('lights', (count, green) => world.scenery.setStartLights(count, green))
-        // A lap completed at the line fills the turbo back up
-        race.events.on('lap', () => {
-            vehicle.refillCharges()
-            hud.flashCharge('refill')
-        })
+        listenRun(p1)
         // The flag: a car home keeps its place in the running order and leaves the fight for its
-        // cool-down lap (rivals slow themselves; the player's throttle is capped in `controls`)
+        // cool-down lap (rivals slow themselves; a player's throttle is capped in `controls`). The
+        // winner is told to everyone else at the screen.
         race.events.on('finisher', (finisher, place) => {
             standings?.finish(finisher.id)
             const car = combat.combatants.find((c) => c.id === finisher.id)
             if (!car) return
             car.retired = true
-            if (place === 1 && car !== me) race.events.emit('message', `${car.name.toUpperCase()} WINS`, 'info')
+            if (place === 1) hud.tell(`${hud.label(car).toUpperCase()} WINS`, 'info', 1.8, car)
         })
         race.events.on('results', (rows) => {
             const name = (id: number) => combat.combatants.find((c) => c.id === id)?.name ?? `#${id}`
@@ -430,41 +526,55 @@ async function start() {
         })
     }
 
-    const place = (pose: { position: THREE.Vector3; yaw: number }) => {
-        vehicle.moveTo(pose.position, pose.yaw)
-        if (mode === 'drive' && camera.chase) camera.lookAlong(Math.cos(pose.yaw), -Math.sin(pose.yaw))
+    type Pose = { position: THREE.Vector3; yaw: number }
+    const placeSeat = (seat: Seat, pose: Pose) => {
+        seat.vehicle?.moveTo(pose.position, pose.yaw)
+        if (mode === 'drive' && seat.camera.chase) seat.camera.lookAlong(Math.cos(pose.yaw), -Math.sin(pose.yaw))
     }
+    const place = (pose: Pose) => placeSeat(p1, pose)
     /** A pose on the lap, lifted clear of whatever ground is really there (crests stand above the road line). */
     const lapPose = (distance: number) => {
         const pose = world!.track.poseAt(distance)
         physics.clearOfGround(pose.position)
         return pose
     }
-    const respawn = () => {
-        if (mode === 'garage') place(garagePose())
-        else if (world && race) place(lapPose(race.respawnDistance()))
-        else place(PROVING_SPAWN)
+    /** A seat's start: its grid slot on a lap (seat order, from pole), or beside P1 on the proving grid. */
+    const startPose = (seat: Seat): Pose => {
+        const index = Math.max(0, seats.indexOf(seat))
+        if (world) return world.gridPose(index)
+        return { position: PROVING_SPAWN.position.clone().add(new THREE.Vector3((index % 2 ? 1 : -1) * Math.ceil(index / 2) * 4.5, 0, 0)), yaw: PROVING_SPAWN.yaw }
     }
+    const respawnSeat = (seat: Seat) => {
+        if (mode === 'garage') return seat === p1 && place(garagePose())
+        if (world && race && seat.run) placeSeat(seat, race.holding ? startPose(seat) : lapPose(seat.run.respawnDistance()))
+        else placeSeat(seat, startPose(seat))
+    }
+    const respawn = () => respawnSeat(p1)
     /** Everyone back to the start, whole: the lap, the rivals, the fight. */
     const restart = () => {
-        vehicle.resetCharges()
-        vehicle.setMode('high', true)
+        for (const seat of seats) {
+            seat.vehicle?.resetCharges()
+            seat.vehicle?.setMode('high', true)
+        }
         combat.reset()
         announcer.reset()
         reactions.reset()
         rivals?.reset()
         standings?.reset()
-        if (!world || !race) return place(PROVING_SPAWN)
-        race.reset()
-        world.track.marks?.clear(stage.renderer)
-        world.dust?.clear()
-        place(world.gridPose(0))
+        if (world && race) {
+            race.reset()
+            world.track.marks?.clear(stage.renderer)
+            world.dust?.clear()
+        }
+        for (const seat of seats) placeSeat(seat, startPose(seat))
     }
-    /** After a wreck: back on the road where it happened (the race's respawn point on a lap). */
+    /** After a wreck: back on the road where it happened (the run's respawn point on a lap). */
     combat.respawner = (c) => {
-        if (!c.isPlayer) return rivals?.respawn(c)
-        if (world && race) return place(lapPose(race.respawnDistance()))
-        place({ position: vehicle.position.clone().setY(vehicle.position.y + 1), yaw: Math.atan2(-vehicle.forward.z, vehicle.forward.x) })
+        const seat = seatOf(c)
+        if (!seat) return rivals?.respawn(c)
+        const car = seat.vehicle
+        if (world && race && seat.run) return placeSeat(seat, lapPose(seat.run.respawnDistance()))
+        if (car) placeSeat(seat, { position: car.position.clone().setY(car.position.y + 1), yaw: Math.atan2(-car.forward.z, car.forward.x) })
     }
 
     // ------------------------------------------------------------------ showroom
@@ -523,9 +633,12 @@ async function start() {
 
     // ------------------------------------------------------------------ modes
 
-    /** The paddock: car on the deck, showroom camera, builder open. */
+    /** The paddock: car on the deck, showroom camera, builder open. Guests' cars leave the road. */
     function enterGarage() {
         mode = 'garage'
+        for (const seat of seats) if (seat !== p1) unrig(seat)
+        updateViews()
+        seatsPanel.setVisible(true)
         race?.reset()
         combat.reset()
         announcer.reset()
@@ -555,6 +668,7 @@ async function start() {
     // ------------------------------------------------------------------ road camera
 
     let driveView: DriveView = params.get('view') === 'chase' ? 'chase' : params.get('view') === 'iso' ? 'iso' : localStorage.getItem(VIEW_KEY) === 'chase' ? 'chase' : 'iso'
+    p1.view = driveView
     /**
      * The isometric view looks along a fixed compass diagonal: 45° round from straight behind the
      * start, so the opening run goes diagonally up the screen and the camera never turns after.
@@ -563,40 +677,258 @@ async function start() {
         const yaw = drivePose().yaw
         return Math.atan2(-Math.cos(yaw), Math.sin(yaw)) - Math.PI / 4
     }
-    function applyDriveView() {
-        const iso = driveView === 'iso'
-        camera.iso = iso ? { azimuth: isoAzimuth(), ...ISO } : null
-        camera.chase = !iso && !!world
+    /** A seat's road camera (P1's by default). The fog and shadows suit the widest view on screen. */
+    function applyDriveView(seat: Seat = p1) {
+        const iso = seat.view === 'iso'
+        const cam = seat.camera
+        cam.iso = iso ? { azimuth: isoAzimuth(), ...ISO } : null
+        cam.chase = !iso && !!world
         if (!iso) {
-            camera.phi = Math.PI * (world ? 0.34 : 0.3)
-            camera.radius = world ? CHASE_RADIUS : 11
+            cam.phi = Math.PI * (world ? 0.34 : 0.3)
+            cam.radius = world ? CHASE_RADIUS : 11
         }
-        stage.setViewDistance(iso ? ISO.radius - CHASE_RADIUS : 0)
-        stage.setTilt(iso)
+        const anyIso = seats.some((other) => other.view === 'iso')
+        stage.setViewDistance(anyIso ? ISO.radius - CHASE_RADIUS : 0)
+        stage.setTilt(p1.view === 'iso')
+    }
+    /** C, a pad's stick click: this seat's camera, iso ↔ chase. P1's pick is remembered. */
+    function toggleView(seat: Seat) {
+        seat.view = seat.view === 'iso' ? 'chase' : 'iso'
+        if (seat === p1) {
+            driveView = seat.view
+            localStorage.setItem(VIEW_KEY, driveView)
+        }
+        applyDriveView(seat)
     }
 
-    /** Out of the tent: onto the grid (a lap) or the proving start tile. */
+    // ------------------------------------------------------------------ split screen
+
+    /** Each split-screen view: a seat's camera in its rectangle of the screen (refreshed every frame). */
+    let views: StageView[] = []
+    function updateViews() {
+        const split = mode === 'drive' && seats.length > 1
+        views = split ? seats.map((seat) => ({ camera: seat.camera.camera, rect: { x: 0, y: 0, w: 1, h: 1 }, focus: seat.camera.focusPoint, tilt: seat.view === 'iso' })) : []
+        refreshViews()
+        stage.setViews(split ? views : null)
+        if (!split) for (const seat of seats) seat.camera.lens = 1
+    }
+    /**
+     * The views follow the HUD's layout (a resize moves them). The isometric lens closes with the
+     * view's height, so the road keeps its size on screen (a little wider: there's less of it ahead).
+     */
+    function refreshViews() {
+        const rects = hud.views
+        views.forEach((view, i) => {
+            const seat = seats[i]
+            const rect = rects[i]
+            if (!seat || !rect) return
+            view.rect = rect
+            view.tilt = seat.view === 'iso'
+            seat.camera.lens = seat.view === 'iso' ? Math.min(1, (rect.h / window.innerHeight) * 1.3) : 1
+        })
+    }
+
+    /** A seat's run round the lap: a lap closed at the line fills its turbo back up. */
+    function listenRun(seat: Seat) {
+        if (!seat.run) return
+        seat.off.push(
+            seat.run.events.on('lap', () => {
+                seat.vehicle?.refillCharges()
+                hud.flashCharge('refill', seats.indexOf(seat))
+            }),
+        )
+    }
+
+    /** A car of the line-up after `from` that no other seat is driving (the line-up wraps round). */
+    function nextCar(from: VehicleId, step: number, seat: Seat | null): VehicleId {
+        const taken = new Set(seats.filter((other) => other !== seat).map((other) => other.car))
+        const start = vehicleOrder.indexOf(from)
+        for (let k = 1; k <= vehicleOrder.length; k++) {
+            const car = vehicleOrder[(start + k * step + vehicleOrder.length * k) % vehicleOrder.length]
+            if (!taken.has(car)) return car
+        }
+        return from
+    }
+
+    /**
+     * A player joins in the paddock: with a pad of their own (`pad`), or on the keyboard's right half
+     * (P1 moves to the left half). Their car is the next one in the line-up no one has picked.
+     */
+    function addSeat(source: InputSource, car?: VehicleId): Seat | null {
+        if (seats.length >= MAX_SEATS) return null
+        const seatInputs = new Inputs(source)
+        const view = new THREE.PerspectiveCamera(40, 1, 0.1, world ? 1400 : 400)
+        const index = seats.length
+        const combatant = new Combatant(`P${index + 1}`, car ?? nextCar(seats[seats.length - 1].car, 1, null), true, playerColors[index])
+        const seat: Seat = {
+            inputs: seatInputs,
+            player: new Player(seatInputs),
+            rumble: new Rumble(seatInputs),
+            camera: new FollowCamera(view, null),
+            combatant,
+            run: race?.addRun(combatant.id, combatant.car) ?? null,
+            vehicle: null,
+            visual: null,
+            voice: null,
+            car: combatant.car,
+            rig: null,
+            pick: combatant.car,
+            travel: new THREE.Vector3(),
+            airborne: 0,
+            view: driveView,
+            hold: newControls(),
+            cool: newControls(),
+            off: [],
+        }
+        // A guest's car is whatever it has picked, and its rig's while on the road
+        Object.defineProperties(seat, {
+            vehicle: { get: () => seat.rig?.vehicle ?? null },
+            visual: { get: () => seat.rig?.visual ?? null },
+            voice: { get: () => seat.rig?.voice ?? null },
+            car: { get: () => seat.pick },
+        })
+        seats.push(seat)
+        listenRun(seat)
+        listenGuest(seat)
+        updateSeats()
+        if (mode === 'drive') {
+            updateViews()
+            void rigGuests()
+        }
+        return seat
+    }
+
+    /** A player leaves (from the paddock): their pad goes back to P1, the keyboard is whole again. */
+    function removeSeat(seat: Seat) {
+        if (seat === p1) return
+        unrig(seat)
+        seat.off.forEach((off) => off())
+        seat.rumble.stop()
+        seat.inputs.release()
+        p1.inputs.settle() // the pad comes back to P1 with its leave button still down
+        if (seat.run) race?.removeRun(seat.run)
+        standings?.forget(seat.combatant.id)
+        seats.splice(seats.indexOf(seat), 1)
+        updateSeats()
+        if (mode === 'drive') updateViews()
+    }
+
+    /** The seats changed: names and colours by seat, the keyboard's split, the HUD, the field. */
+    function updateSeats() {
+        seats.forEach((seat, i) => {
+            if (seat === p1) return
+            seat.combatant.name = `P${i + 1}`
+            seat.combatant.color = playerColors[i]
+        })
+        me.name = seats.length > 1 ? 'P1' : 'You'
+        const split = seats.some((seat) => seat.inputs.source.keys === 'right')
+        if (p1.inputs.source.keys !== (split ? 'left' : 'all')) p1.inputs.setSource({ keys: split ? 'left' : 'all', pad: 'free' })
+        hud.setSeats(seats.map(hudSeat))
+        combat.views = seats.map((seat) => ({ combatant: seat.combatant, camera: seat.camera }))
+        const homes = world ? Array.from({ length: FIELD }, (_, slot) => world.gridPose(slot)).slice(seats.length) : PROVING_DUMMIES
+        rivals?.field(Math.max(0, FIELD - seats.length), homes)
+        showSeats()
+        saveSeats()
+        exposeDev()
+    }
+
+    /** The paddock's seats panel: who's in, in what, with what (a pad picked up shows next frame). */
+    const showSeats = () => seatsPanel.update(seats.map((seat) => ({ car: seat.car, source: seat.inputs.source, device: seat.inputs.device })))
+
+    /** A guest's pick changes (its pad's ← →, the panel's arrows): a car no one else has. */
+    function stepGuestCar(seat: Seat, step: number) {
+        if (seat === p1 || mode !== 'garage') return
+        seat.pick = nextCar(seat.pick, step, seat)
+        seat.run?.setProfile(seat.pick)
+        updateSeats()
+    }
+
+    /** Guests' cars onto the grid (built from their picks' saved builds); the race waits for them. */
+    let rigging = 0
+    async function rigGuests() {
+        const token = ++rigging
+        await Promise.all(
+            seats.map(async (seat) => {
+                if (seat === p1 || seat.rig?.car === seat.pick) return
+                unrig(seat)
+                const rig = await rigCar(physics, stage.scene, seat.combatant, seat.pick, loadBuild(seat.pick), startPose(seat))
+                if (token !== rigging || mode !== 'drive' || !seats.includes(seat) || seat.rig) return rig.dispose()
+                seat.rig = rig
+                combat.add(seat.combatant)
+                wireCharges(seat)
+                placeSeat(seat, startPose(seat))
+            }),
+        )
+        exposeDev()
+    }
+    /** A guest's car off the road (back in the paddock, or leaving). */
+    function unrig(seat: Seat) {
+        if (!seat.rig) return
+        combat.remove(seat.combatant)
+        seat.rig.dispose()
+        seat.rig = null
+    }
+    /** Every seat's car is on the road: the lights can start. */
+    const seatsReady = () => seats.every((seat) => seat.vehicle)
+
+    /** Guests are kept for this tab across a lap switch's reload. */
+    function saveSeats() {
+        try {
+            const guests: GuestSave[] = seats.filter((seat) => seat !== p1).map((seat) => ({ car: seat.pick, source: seat.inputs.source }))
+            if (guests.length) sessionStorage.setItem(SEATS_KEY, JSON.stringify(guests))
+            else sessionStorage.removeItem(SEATS_KEY)
+        } catch {
+            // no storage: a reload starts alone
+        }
+    }
+    function restoreSeats() {
+        let guests: GuestSave[] = []
+        try {
+            guests = JSON.parse(sessionStorage.getItem(SEATS_KEY) ?? '[]') as GuestSave[]
+        } catch {
+            guests = []
+        }
+        // ?players=N: P2 on the keyboard's right half, P3 and P4 on the first two pads
+        const asked = Number(params.get('players') ?? 0)
+        if (!guests.length && asked > 1) {
+            const sources: InputSource[] = [{ keys: 'right', pad: null }, { keys: 'none', pad: 0 }, { keys: 'none', pad: 1 }]
+            guests = sources.slice(0, Math.min(MAX_SEATS, asked) - 1).map((source) => ({ car: nextCar(seats[seats.length - 1].car, 1, null), source }))
+        }
+        for (const guest of guests) {
+            if (!guest || !(guest.car in vehicles) || !guest.source) continue
+            const taken = seats.some((seat) => seat.car === guest.car)
+            addSeat(guest.source, taken ? undefined : guest.car)
+        }
+    }
+
+    /** Out of the tent: onto the grid (a lap) or the proving start tile. Guests' cars join it. */
     function enterDrive() {
         mode = 'drive'
         camera.showroom = null
         camera.lookHeight = 0
-        applyDriveView()
+        for (const seat of seats) applyDriveView(seat)
         stage.setFraming(0, 0)
         document.body.classList.remove('is-garage')
         builder.setVisible(false)
+        seatsPanel.setVisible(false)
         hud.setVisible(true)
+        updateViews()
+        void rigGuests()
         showBay(builder.currentCategory) // closes up
         showYaw = 0
         spin = { from: 0, to: 0, t: 1 }
         if (world && race) restart()
-        else {
-            vehicle.setMode('high', true)
-            place(PROVING_SPAWN)
-        }
+        else
+            for (const seat of seats) {
+                seat.vehicle?.setMode('high', true)
+                placeSeat(seat, startPose(seat))
+            }
     }
 
     void mountArms()
     if (lapSwitch) builder.setCategory('lap') // back from a lap switch: on the lap step
+    restoreSeats()
+    updateSeats()
     if (mode === 'garage') enterGarage()
     else enterDrive()
 
@@ -611,18 +943,42 @@ async function start() {
         builder.stepCard(step)
     }
 
+    /** Throttle or Enter on the grid starts the lights, once every seat's car is on it. */
+    const arm = () => {
+        if (race?.state === 'grid' && seatsReady()) race.arm()
+    }
+
+    /**
+     * A free pad's Create / View in the paddock: that pad joins as a player of its own. (The button
+     * resets the car on the road, which means nothing in the paddock.)
+     */
+    const padJoin = (): boolean => {
+        const pad = inputs.pad
+        if (mode !== 'garage' || !pad?.buttons[8]?.pressed) return false
+        addSeat({ keys: 'none', pad: pad.index })
+        hud.notice(`P${seats.length} JOINED`)
+        return true
+    }
+
     inputs.events.on('action', (name, state) => {
         if (!state.active) return
-        if (name === 'nextVehicle') return void selectCar(vehicleOrder[(vehicleOrder.indexOf(carId) + 1) % vehicleOrder.length])
+        if (name === 'nextVehicle') return void selectCar(nextCar(carId, 1, p1))
         if (name === 'nextTire') return setBuild({ tire: tireOrder[(tireOrder.indexOf(build.tire) + 1) % tireOrder.length] })
         if (name === 'previousTire') return setBuild({ tire: tireOrder[(tireOrder.indexOf(build.tire) - 1 + tireOrder.length) % tireOrder.length] })
-        if (name === 'respawn') return respawn()
+        if (name === 'respawn') return void (padJoin() || respawn())
         if (name === 'mute') return hud.notice(combat.sfx.toggleMute() ? 'SOUND OFF' : 'SOUND ON')
         if (name === 'voices') return hud.notice(combat.sfx.toggleVoices() ? 'VOICES ON' : 'VOICES OFF')
         if (name === 'time') return void hud.notice(stage.cycle ? stage.cycle.nextMode() : TIME ? 'TIME: FIXED HERE' : 'TIME: OFF')
         if (name === 'jump') return vehicle.upsideDownRatio > 0.3 ? vehicle.unflip() : void vehicle.jump()
 
         if (mode === 'garage') {
+            // P: a second driver on the keyboard's right half, or the keyboard whole again
+            if (name === 'players') {
+                const keyboard = seats.find((seat) => seat.inputs.source.keys === 'right')
+                if (keyboard) removeSeat(keyboard)
+                else addSeat({ keys: 'right', pad: null })
+                return
+            }
             // The builder takes the arrows; Enter / G leave the tent
             if (name === 'left') stepCard(-1)
             if (name === 'right') stepCard(1)
@@ -631,19 +987,7 @@ async function start() {
             if (name === 'restart' || name === 'garage' || name === 'accept') enterDrive()
             return
         }
-
-        if (name === 'garage') enterGarage()
-        if (name === 'driveMode') vehicle.toggleMode()
-        if (name === 'camera') {
-            driveView = driveView === 'iso' ? 'chase' : 'iso'
-            localStorage.setItem(VIEW_KEY, driveView)
-            applyDriveView()
-        }
-        if (name === 'restart') {
-            if (race?.state === 'grid') race.arm()
-            else restart()
-        }
-        if (name === 'forward' && race?.state === 'grid') race.arm()
+        seatAction(p1, name)
     })
 
     // The pad's left stick steps the paddock's menus as the arrows do (it repeats while held)
@@ -653,113 +997,169 @@ async function start() {
         else builder.stepCategory(direction === 'up' ? -1 : 1)
     })
 
+    /** On the road, any seat's own buttons: its car, its camera, and the race's start, restart and garage. */
+    function seatAction(seat: Seat, name: string) {
+        const car = seat.vehicle
+        if (name === 'garage') return enterGarage()
+        if (name === 'restart') return race?.state === 'grid' ? arm() : restart()
+        if (name === 'forward' && race?.state === 'grid') return arm()
+        if (name === 'camera') return toggleView(seat)
+        if (!car) return
+        if (name === 'driveMode') car.toggleMode()
+        if (name === 'respawn' && seat !== p1) respawnSeat(seat)
+        if (name === 'jump' && seat !== p1) return car.upsideDownRatio > 0.3 ? car.unflip() : void car.jump()
+    }
+
+    /**
+     * A guest's buttons. In the paddock: ← → (or the stick) picks its car, ✕ / Options goes racing,
+     * and a pad's Create / View leaves. On the road: as P1's.
+     */
+    function listenGuest(seat: Seat) {
+        seat.off.push(
+            seat.inputs.events.on('action', (name, state) => {
+                if (!state.active || !seats.includes(seat)) return
+                if (mode !== 'garage') return seatAction(seat, name)
+                if (name === 'left' || name === 'right') return stepGuestCar(seat, name === 'left' ? -1 : 1)
+                if (name === 'accept' || name === 'restart') return enterDrive()
+                if (name === 'respawn' && seat.inputs.source.pad !== null) {
+                    removeSeat(seat)
+                    hud.notice('PLAYER LEFT')
+                }
+            }),
+            seat.inputs.events.on('nav', (direction) => {
+                if (mode === 'garage' && (direction === 'left' || direction === 'right')) stepGuestCar(seat, direction === 'left' ? -1 : 1)
+            }),
+        )
+    }
+
     // Held on the grid until the lights go green (brake on, clutch in: steering and revs free), and
     // parked in the tent.
-    const gridHold: VehicleControls = { accelerating: 0, steering: 0, braking: 1, boosting: 0, clutch: true, suspensions: ['low', 'low', 'low', 'low'] }
     const parked: VehicleControls = { accelerating: 0, steering: 0, braking: 1, boosting: 0, suspensions: ['low', 'low', 'low', 'low'] }
-    /** After the flag: the player still drives, at a cruise and without turbo (out of the way of the race). */
-    const coolDown: VehicleControls = { ...parked }
-    const controls = () => {
+    /** A seat's controls this frame: its driver's, held on the grid, or a cruise after its flag. */
+    const controls = (seat: Seat = p1): VehicleControls => {
+        const pressed = seat.player.controls
         if (mode === 'garage') {
-            parked.suspensions = player.controls.suspensions // hydraulics still work: show off the shocks
+            parked.suspensions = pressed.suspensions // hydraulics still work: show off the shocks
             return parked
         }
-        if (race?.state === 'finished') {
-            Object.assign(coolDown, player.controls)
-            coolDown.boosting = 0
+        const car = seat.vehicle
+        if (seat.run?.done && car) {
+            // After the flag: it still drives, at a cruise and without turbo (out of the way of the race)
+            const cool = seat.cool
+            Object.assign(cool, pressed)
+            cool.boosting = 0
             // ...but not on a jump's run-up: a cruise is too slow to clear the gap
-            const hit = world?.track.nearest(vehicle.position.x, vehicle.position.z, 40)
+            const hit = world?.track.nearest(car.position.x, car.position.z, 40)
             const runUp = hit ? world!.track.nearGap(world!.track.samples[hit.index].distance) : false
-            if (!runUp && vehicle.speed > COOL_DOWN_SPEED && coolDown.accelerating > 0) coolDown.accelerating = 0
-            return coolDown
+            if (!runUp && car.speed > COOL_DOWN_SPEED && cool.accelerating > 0) cool.accelerating = 0
+            return cool
         }
-        if (!race?.holding) return player.controls
-        gridHold.steering = player.controls.steering
-        gridHold.accelerating = Math.max(0, player.controls.accelerating)
-        gridHold.suspensions = player.controls.suspensions
-        return gridHold
+        if (!race?.holding) return pressed
+        const hold = seat.hold
+        hold.clutch = true
+        hold.braking = 1
+        hold.steering = pressed.steering
+        hold.accelerating = Math.max(0, pressed.accelerating)
+        hold.suspensions = pressed.suspensions
+        return hold
     }
-    const travel = new THREE.Vector3()
+    /** Seats with a car on the road. */
+    const driving = () => seats.filter((seat) => seat.vehicle) as (Seat & { vehicle: VehiclePhysics; visual: VehicleVisual })[]
 
     ticker.on(Phase.inputs, () => {
-        inputs.update()
-        rumble.update(ticker.delta)
+        for (const seat of seats) {
+            seat.inputs.update()
+            seat.rumble.update(ticker.delta)
+        }
     })
     /** Lights green and out of the tent: the weapons are live. */
     const fighting = () => mode === 'drive' && !race?.holding
     ticker.on(Phase.player, () => {
-        player.update()
-        me.intent.gun = player.fire.gun
-        me.intent.rockets = player.fire.rockets
-        me.intent.bombs = player.fire.bombs
+        for (const seat of seats) {
+            seat.player.update()
+            const intent = seat.combatant.intent
+            intent.gun = seat.player.fire.gun
+            intent.rockets = seat.player.fire.rockets
+            intent.bombs = seat.player.fire.bombs
+        }
         combat.active = fighting()
     })
     ticker.on(Phase.vehiclePre, () => {
         turnTable(ticker.delta)
-        vehicle.updatePrePhysics(controls(), ticker)
-        // The road's relief in the hands (?relief): washboard buzzes the light motor, holes thump
-        if (mode === 'drive' && vehicle.reliefRate) rumble.add(vehicle.reliefRate * 0.4, vehicle.reliefRate * 0.9)
+        for (const seat of driving()) {
+            seat.vehicle.updatePrePhysics(controls(seat), ticker)
+            // The road's relief in the hands (?relief): washboard buzzes the light motor, holes thump
+            if (mode === 'drive' && seat.vehicle.reliefRate) seat.rumble.add(seat.vehicle.reliefRate * 0.4, seat.vehicle.reliefRate * 0.9)
+        }
         rivals?.updatePre(ticker, mode !== 'drive' || !!race?.holding, fighting())
     })
     ticker.on(Phase.physics, () => physics.step(ticker.deltaScaled))
     ticker.on(Phase.vehiclePost, () => {
-        vehicle.updatePostPhysics(ticker)
-        travel.copy(vehicle.velocity).divideScalar(Math.max(ticker.delta, 1e-4))
-        if (vehicle.position.y < (world?.def.floor ?? -20)) respawn()
-        if (vehicle.wheelsInContact === 0) airborne += ticker.delta
-        else {
-            const landing = mode === 'drive' && airborne > 0.35 ? Math.min(1, airborne - 0.25) : 0
-            if (landing) rumble.add(0.2 + 0.5 * landing, 0.1 + 0.3 * landing)
-            airborne = 0
+        if (mode === 'drive') race?.update(ticker.delta)
+        for (const seat of driving()) {
+            const car = seat.vehicle
+            car.updatePostPhysics(ticker)
+            seat.travel.copy(car.velocity).divideScalar(Math.max(ticker.delta, 1e-4))
+            if (car.position.y < (world?.def.floor ?? -20)) respawnSeat(seat)
+            if (car.wheelsInContact === 0) seat.airborne += ticker.delta
+            else {
+                const landing = mode === 'drive' && seat.airborne > 0.35 ? Math.min(1, seat.airborne - 0.25) : 0
+                if (landing) seat.rumble.add(0.2 + 0.5 * landing, 0.1 + 0.3 * landing)
+                seat.airborne = 0
+            }
+            if (mode === 'drive') seat.run?.update(ticker.delta, car.position, seat.travel)
         }
-        if (mode === 'drive') race?.update(ticker.delta, vehicle.position, travel)
         rivals?.updatePost(ticker)
+        const cars = [...driving().map((seat) => seat.vehicle), ...(rivals?.list.map((rival) => rival.vehicle) ?? [])]
         // ?dust: every car's wheels throw up the ground
-        if (world?.dust && mode === 'drive') {
-            world.dust.kick(vehicle, ticker.delta)
-            rivals?.list.forEach((rival) => world.dust?.kick(rival.vehicle, ticker.delta))
-        }
+        if (world?.dust && mode === 'drive') for (const car of cars) world.dust.kick(car, ticker.delta)
         // ?trail: every car's tyres mark the road
-        if (world?.track.marks && mode === 'drive') {
-            world.track.marks.record(vehicle.wheels, vehicle.slide)
-            rivals?.list.forEach((rival) => world.track.marks?.record(rival.vehicle.wheels, rival.vehicle.slide))
-        }
+        if (world?.track.marks && mode === 'drive') for (const car of cars) world.track.marks.record(car.wheels, car.slide)
         if (mode === 'drive' && world && race && standings) {
-            standings.track(me.id, race.distance, ticker.elapsed)
+            for (const seat of driving()) if (seat.run) standings.track(seat.combatant.id, seat.run.distance, ticker.elapsed)
             rivals?.list.forEach((rival) => standings.track(rival.combatant.id, rival.distance(world.track), ticker.elapsed))
-            race.classify(rivals?.list.map((rival) => ({ id: rival.combatant.id, progress: standings.progressOf(rival.combatant.id) })) ?? [])
+            race.classify([...seats, ...(rivals?.list ?? [])].map(({ combatant }) => ({ id: combatant.id, progress: standings.progressOf(combatant.id) })))
         }
         // Low-g worlds: lighter gravity only while a car has no wheel on the ground
-        if (world) {
-            world.airborne(vehicle)
-            rivals?.list.forEach((rival) => world.airborne(rival.vehicle))
-        }
+        if (world) for (const car of cars) world.airborne(car)
         combat.update(ticker.delta, ticker.deltaScaled)
-        const rear = vehicle.wheels.slice(2).find((wheel) => wheel.inContact)
-        combat.sfx.slide(mode === 'drive' && rear ? vehicle.slide : 0, rear?.surface ?? 'asphalt')
-        const sounds: CarSound[] = [{ vehicle, controls: controls(), profile: playerVoice, player: true }]
+        // The tyres' slide: the loudest of the players'
+        let slide = 0
+        let ground: SurfaceId = 'asphalt'
+        for (const seat of driving()) {
+            const rear = seat.vehicle.wheels.slice(2).find((wheel) => wheel.inContact)
+            if (rear && seat.vehicle.slide > slide) [slide, ground] = [seat.vehicle.slide, rear.surface]
+        }
+        combat.sfx.slide(mode === 'drive' ? slide : 0, ground)
+        const sounds: CarSound[] = []
+        for (const seat of driving()) if (seat.voice) sounds.push({ vehicle: seat.vehicle, controls: controls(seat), profile: seat.voice, player: true })
         if (mode === 'drive') rivals?.list.forEach((rival) => sounds.push({ vehicle: rival.vehicle, controls: rival.controls, profile: rivalVoice(rival.cast.car), player: false }))
-        carAudio.update(sounds, vehicle, cameraRight.setFromMatrixColumn(stage.camera.matrixWorld, 0), mode === 'drive', ticker.delta)
+        carAudio.update(sounds, driving().map((seat) => seat.vehicle), cameraRight.setFromMatrixColumn(stage.camera.matrixWorld, 0), mode === 'drive', ticker.delta)
     })
     ticker.on(Phase.visuals, () => {
-        visual.update(controls(), ticker)
+        for (const seat of driving()) seat.visual.update(controls(seat), ticker)
         rivals?.updateVisuals(ticker)
         combat.updateVisuals(ticker.delta)
     })
     ticker.on(Phase.camera, () => {
         stage.updateFraming(ticker.delta)
-        camera.look(inputs.look.x, inputs.look.y, ticker.delta)
-        camera.boost = mode === 'drive' ? vehicle.boostLevel : 0
-        camera.update(cameraTarget(ticker.delta), ticker.delta, travel)
+        for (const seat of driving()) {
+            const cam = seat.camera
+            cam.look(seat.inputs.look.x, seat.inputs.look.y, ticker.delta)
+            cam.boost = mode === 'drive' ? seat.vehicle.boostLevel : 0
+            cam.update(seat === p1 ? cameraTarget(ticker.delta) : seat.vehicle.position, ticker.delta, seat.travel)
+        }
         stage.followShadow(mode === 'drive' ? camera.focusPoint : vehicle.position)
     })
     ticker.on(Phase.ui, () => {
+        if (mode === 'garage') showSeats()
         if (mode !== 'drive') return
         hud.update(ticker.delta, ticker.elapsed, ticker.scale, camera.theta)
     })
     ticker.on(Phase.render, () => {
         world?.track.marks?.flush(stage.renderer)
         world?.dust?.update(ticker.delta, stage.camera)
+        refreshViews()
         stage.render()
     })
 
@@ -781,6 +1181,7 @@ async function start() {
             rcng: {
                 stage, physics, vehicle, visual, player, ticker, world, race, camera, builder, livery, tent: paddock,
                 combat, rivals, me, arms, hud, standings, carAudio, announcer, reactions, inputs, rumble,
+                seats, addSeat, removeSeat, stepGuestCar,
                 selectCar, setBuild, enterGarage, enterDrive, showBay, fitCheck,
                 get build() { return build },
                 get mode() { return mode },

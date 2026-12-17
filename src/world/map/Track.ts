@@ -184,6 +184,13 @@ const smooth01 = (a: number, b: number, x: number) => {
     return t * t * (3 - 2 * t)
 }
 
+/** Slots painted on the starting grid: the player and three rivals. */
+export const GRID_SLOTS = 4
+/** The pole car's centre, metres short of the line: the longest nose (2.3 m) stops behind its box. */
+const GRID_FRONT = 4.5
+/** Slot to slot along the road, the columns alternating: each nose is level with the tail beside it. */
+const GRID_PITCH = 4.5
+
 export class Track {
     readonly samples: TrackSample[]
     readonly length: number
@@ -210,6 +217,8 @@ export class Track {
     readonly islands: IslandDef[]
     /** The natural kickers (?trail): earth mounds the trail's mesh rises into. */
     private readonly mounds: Mound[] = []
+    /** The starting grid's pole column: the inside of the first bend (-1 left, 1 right). */
+    private readonly poleSide: -1 | 1
 
     constructor(private readonly def: TrackDef, physics: Physics, private readonly seed: number) {
         this.group.name = 'track'
@@ -227,6 +236,9 @@ export class Track {
         this.buildRoad(seed)
         this.buildKerbs()
         this.buildStartLine()
+        const bend = samples.find((sample) => Math.abs(sample.curvature) > 1 / 80)
+        this.poleSide = bend && bend.curvature < 0 ? 1 : -1
+        this.buildGrid()
         this.buildColliders(physics)
         if (RELIEF) physics.relief = (x, z, state) => this.reliefAt(x, z, state)
         this.buildKickers(physics)
@@ -397,6 +409,19 @@ export class Track {
         const position = sample.position.clone().addScaledVector(sample.right, lateral)
         position.y += lateral * Math.tan(sample.bank) + lift
         return { position, yaw: Math.atan2(-sample.tangent.z, sample.tangent.x) }
+    }
+
+    /**
+     * Grid slot `slot` (0 = pole): its distance (on a sample, so `poseAt` puts a car exactly on it)
+     * and its offset to the right of the centre line. Two columns down the middle of each half of
+     * the road, staggered: pole on the inside of the first bend, each slot after it one pitch
+     * further back, in the other column.
+     */
+    gridSlot(slot: number): { distance: number; lateral: number } {
+        const steps = Math.round(GRID_FRONT / this.spacing) + slot * Math.round(GRID_PITCH / this.spacing)
+        const sample = this.samples[(this.samples.length - steps) % this.samples.length]
+        const side = slot % 2 ? -this.poleSide : this.poleSide
+        return { distance: sample.distance, lateral: (side * sample.width) / 4 }
     }
 
     /** Height of the road surface at a lateral offset from a sample. */
@@ -874,6 +899,42 @@ export class Track {
             }
         }
         this.group.add(this.mesh(positions, colors, 'startLine'))
+    }
+
+    /**
+     * A box painted for each grid slot, open to the rear like a race grid's: a bar across the
+     * slot just ahead of the car's nose, and a short leg back down each side past the front wheels.
+     */
+    private buildGrid(): void {
+        const positions: number[] = []
+        const colors: number[] = []
+        const white = new THREE.Color('#f4f1ea')
+        // Slot box, car space (m): half its width, the bar's front and back edges, the legs' ends
+        const half = 1.5
+        const bar = [3, 2.75]
+        const leg = { width: 0.15, back: 0.9 }
+        const paint = (distance: number, l0: number, l1: number, a0: number, a1: number) => {
+            const quad = [this.roadPoint(distance + a0, l0), this.roadPoint(distance + a1, l0), this.roadPoint(distance + a1, l1), this.roadPoint(distance + a0, l1)]
+            for (const k of [0, 2, 1, 0, 3, 2]) {
+                positions.push(quad[k].x, quad[k].y, quad[k].z)
+                colors.push(white.r, white.g, white.b)
+            }
+        }
+        for (let slot = 0; slot < GRID_SLOTS; slot++) {
+            const { distance, lateral } = this.gridSlot(slot)
+            paint(distance, lateral - half, lateral + half, bar[1], bar[0])
+            paint(distance, lateral - half, lateral - half + leg.width, leg.back, bar[1])
+            paint(distance, lateral + half - leg.width, lateral + half, leg.back, bar[1])
+        }
+        this.group.add(this.mesh(positions, colors, 'grid'))
+    }
+
+    /** A point on the road surface (just above it), between samples: `distance` along, `lateral` right. */
+    private roadPoint(distance: number, lateral: number): THREE.Vector3 {
+        const m = this.samples.length
+        const at = (((distance / this.spacing) % m) + m) % m
+        const i = Math.floor(at)
+        return this.point(this.samples[i], lateral, 0.02).lerp(this.point(this.samples[(i + 1) % m], lateral, 0.02), at - i)
     }
 
     /**

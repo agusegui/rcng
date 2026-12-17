@@ -1,0 +1,97 @@
+/* Split screen's seats in the paddock (SeatsPanel): one chip per player in their colour, and the
+   chip that adds one. Graphite housing, printed labels: the dash kit's shared hardware. */
+
+/* Bottom left, under the rail: the one corner of the paddock the builder leaves free */
+.seats {
+    position: fixed;
+    left: 16px;
+    bottom: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    pointer-events: auto;
+    transition: opacity 260ms ease;
+    z-index: 2;
+}
+
+.seats.is-hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+/* A bare button: no weight of its own, so the chip classes below win */
+.seats :where(button) {
+    margin: 0;
+    border: 0;
+    padding: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.seats-chip,
+.seats-add {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 12px 0 4px;
+    border-radius: 16px;
+    background: linear-gradient(var(--housing-a), var(--housing-b));
+    box-shadow: var(--depth), inset 0 0 0 2px var(--seat, transparent);
+    font: var(--label);
+    letter-spacing: var(--tracking);
+    text-transform: uppercase;
+    color: #bdbdb4;
+    white-space: nowrap;
+}
+
+.seats-add {
+    padding: 0 12px;
+    color: #8f8f88;
+}
+
+.seats-add:hover {
+    color: #f2f0e8;
+}
+
+.seats-tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background: var(--seat);
+    color: #ffffff;
+    font-weight: 800;
+}
+
+.seats-car {
+    min-width: 44px;
+    text-align: center;
+    color: #f2f0e8;
+}
+
+.seats-with {
+    font-style: normal;
+    color: #8f8f88;
+}
+
+.seats-step,
+.seats-leave {
+    width: 16px;
+    height: 24px;
+    font-size: 16px !important;
+    line-height: 24px !important;
+    color: #8f8f88;
+}
+
+.seats-step:hover,
+.seats-leave:hover {
+    color: #f2f0e8;
+}

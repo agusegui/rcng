@@ -6,22 +6,23 @@
 //        ├─ Console (the race's own)     TrackMap · clock · running order · feed
 //        └─ KeyStrip, stats
 //
-// Seats are a list, so split screen is more DriverViews over the same pieces; today the game
-// drives one seat. Layout comes from hudLayout(): one size of everything, at 1:1.
+// Seats are a list, so split screen is more DriverViews over the same pieces (`setSeats`): each seat
+// has its own pod, world layer, message line, key strip and run round the lap. Layout comes from
+// hudLayout(): one size of everything, at 1:1.
 
 import type * as THREE from 'three/webgpu'
 import type { Combat } from '../../combat/Combat'
 import type { Combatant } from '../../combat/Combatant'
 import { turboCharges } from '../../data/parts'
 import { paceNotes } from '../../race/PaceNotes'
-import type { Race } from '../../race/Race'
+import type { LapRun, Race } from '../../race/Race'
 import type { Standings } from '../../race/Standings'
 import type { Track } from '../../world/map/Track'
 import { aiColor, playerColors, skins } from '../kit/skins'
-import { Console, type ConsoleRow } from './Console'
-import { hudLayout, type HudLayout } from './layout'
+import { CONSOLE, Console, type ConsoleRow } from './Console'
+import { hudLayout, INSET, type HudLayout, type Rect } from './layout'
 import { formatDelta, formatGap, formatTime, MessageQueue, ordinal, type Message } from './messages'
-import { KeyStrip } from './KeyStrip'
+import { KeyStrip, type StripKind } from './KeyStrip'
 import { Pod, type PodRace } from './Pod'
 import { createSignals, readDriver, type Device, type DriverSignals } from './signals'
 import type { MapCar } from './TrackMap'
@@ -46,6 +47,10 @@ export interface Seat {
     combatant: Combatant
     camera: THREE.PerspectiveCamera
     device: () => Device
+    /** What the key strip shows: the pad's buttons, the keyboard's keys, or one half's. */
+    strip: () => StripKind
+    /** Their run round the lap (null on the proving grid). */
+    run: LapRun | null
 }
 
 interface DriverView {
@@ -54,19 +59,22 @@ interface DriverView {
     signals: DriverSignals
     pod: Pod
     world: WorldLayer
+    keys: KeyStrip
     messages: MessageQueue
     markerTime: number
     markerOn: Combatant | null
     markerHeavy: boolean
     hurt: number
+    /** Unsubscribes from the seat's run. */
+    off: (() => void)[]
 }
 
 export class Hud {
     private readonly root: HTMLDivElement
-    private readonly drivers: DriverView[] = []
+    private drivers: DriverView[] = []
     private readonly console: Console | null
-    private readonly keys: KeyStrip
     private readonly stats: HTMLDivElement | null
+    private readonly notes: ReturnType<typeof paceNotes>
     private readonly targets = new Map<number, WorldTarget>()
     private layout!: HudLayout
     private time = 0
@@ -86,31 +94,50 @@ export class Hud {
         this.root.className = 'hud'
         parent.appendChild(this.root)
 
-        seats.forEach((seat, index) => {
-            const world = new WorldLayer(this.root)
-            this.drivers.push({
+        // The lap's pace notes, read once: every seat's nav calls from the same list
+        this.notes = options.track ? paceNotes(options.track) : []
+        this.console = options.track ? new Console(this.root, options.track) : null
+        this.stats = options.showStats ? this.root.appendChild(Object.assign(document.createElement('div'), { className: 'hud-stats' })) : null
+
+        this.setSeats(seats)
+        this.listen()
+        window.addEventListener('resize', () => this.place())
+    }
+
+    /** Who's at the screen: one seat, or two to four in split screen. Each gets its own pieces. */
+    setSeats(seats: Seat[]): void {
+        for (const d of this.drivers) {
+            d.off.forEach((off) => off())
+            d.pod.el.remove()
+            d.world.el.remove()
+            d.keys.el.remove()
+        }
+        this.drivers = seats.map((seat, index) => {
+            const d: DriverView = {
                 seat,
                 index,
                 signals: createSignals(seat.combatant.car, index + 1),
+                world: new WorldLayer(this.root),
                 pod: new Pod(this.root),
-                world,
+                keys: new KeyStrip(this.root),
                 messages: new MessageQueue(),
                 markerTime: 0,
                 markerOn: null,
                 markerHeavy: false,
                 hurt: 0,
-            })
+                off: [],
+            }
+            d.pod.setPath(this.options.track, this.notes, this.options.race?.laps ?? 3)
+            if (seat.run) this.listenRun(d, seat.run)
+            return d
         })
-        // The lap's pace notes, read once: every seat's nav calls from the same list
-        const notes = options.track ? paceNotes(options.track) : []
-        for (const d of this.drivers) d.pod.setPath(options.track, notes, options.race?.laps ?? 3)
-        this.console = options.track ? new Console(this.root, options.track) : null
-        this.keys = new KeyStrip(this.root)
-        this.stats = options.showStats ? this.root.appendChild(Object.assign(document.createElement('div'), { className: 'hud-stats' })) : null
-
-        this.listen()
+        this.targets.clear()
         this.place()
-        window.addEventListener('resize', () => this.place())
+    }
+
+    /** The view each seat sees through (CSS pixels): split screen's rectangles. */
+    get views(): readonly Rect[] {
+        return this.layout.views
     }
 
     setVisible(visible: boolean): void {
@@ -128,30 +155,28 @@ export class Hud {
         for (const d of this.drivers) d.messages.push(text, 'info', seconds, this.time)
     }
 
+    /** A line on every seat's message line but `except`'s (who won, told to the rest). */
+    tell(text: string, tone: Message['tone'], seconds: number, except: Combatant | null = null): void {
+        for (const d of this.drivers) if (d.seat.combatant !== except) d.messages.push(text, tone, seconds, this.time)
+    }
+
     /** A turbo press with the tank empty: the lamps flash red. */
     flashCharge(kind: 'lit' | 'empty' | 'refill', seat = 0): void {
         if (kind === 'empty') this.drivers[seat]?.pod.alarm(this.time)
+    }
+
+    /** "YOU" alone at the screen, "P2" in split screen, or the rival's name. */
+    label(c: Combatant): string {
+        return this.nameOf(c)
     }
 
     // ------------------------------------------------------------------ events
 
     private listen(): void {
         const { race, combat } = this.options
-        const all = (text: string, tone: Message['tone'], seconds: number) => this.drivers.forEach((d) => d.messages.push(text, tone, seconds, this.time))
         if (race) {
             race.events.on('lights', (count, green) => (this.lights = { count, green }))
-            race.events.on('message', (text, tone) => {
-                // Wrong way is a standing condition, and a best lap is told with its time
-                if (text === 'WRONG WAY' || text === 'BEST LAP') return
-                const short = text === 'MISSED CHECKPOINT' ? 'MISSED CP' : text
-                all(short, tone === 'go' ? 'go' : tone === 'warn' ? 'warn' : 'info', tone === 'go' ? 1.4 : 1.8)
-            })
-            race.events.on('sector', (index, time, best) => {
-                if (best === null) return all(`S${index + 1} ${formatTime(time).replace(/^0:/, '')}`, 'info', 2.4)
-                const delta = time - best
-                all(`S${index + 1} ${formatDelta(delta)}`, delta <= 0 ? 'best' : 'info', 2.4)
-            })
-            race.events.on('lap', (record, isBest) => all(`${isBest ? 'BEST LAP' : 'LAP'} ${formatTime(record.time)}`, isBest ? 'best' : 'info', 3.2))
+            race.events.on('message', (text, tone) => this.tell(text, tone === 'go' ? 'go' : tone === 'warn' ? 'warn' : 'info', tone === 'go' ? 1.4 : 1.8))
             race.events.on('state', () => this.drivers.forEach((d) => d.messages.clear()))
         }
         combat.events.on('hit', (target, by, amount) => {
@@ -171,6 +196,25 @@ export class Hud {
         })
     }
 
+    /** A seat's own run: its gates, sectors and laps on its own message line. */
+    private listenRun(d: DriverView, run: LapRun): void {
+        const say = (text: string, tone: Message['tone'], seconds: number) => d.messages.push(text, tone, seconds, this.time)
+        d.off.push(
+            run.events.on('message', (text, tone) => {
+                // Wrong way is a standing condition, and a best lap is told with its time
+                if (text === 'WRONG WAY' || text === 'BEST LAP') return
+                const short = text === 'MISSED CHECKPOINT' ? 'MISSED CP' : text
+                say(short, tone === 'go' ? 'go' : tone === 'warn' ? 'warn' : 'info', tone === 'go' ? 1.4 : 1.8)
+            }),
+            run.events.on('sector', (index, time, best) => {
+                if (best === null) return say(`S${index + 1} ${formatTime(time).replace(/^0:/, '')}`, 'info', 2.4)
+                const delta = time - best
+                say(`S${index + 1} ${formatDelta(delta)}`, delta <= 0 ? 'best' : 'info', 2.4)
+            }),
+            run.events.on('lap', (record, isBest) => say(`${isBest ? 'BEST LAP' : 'LAP'} ${formatTime(record.time)}`, isBest ? 'best' : 'info', 3.2)),
+        )
+    }
+
     /** "YOU" alone at the screen, "P2" in split screen, or the rival's name. */
     private nameOf(c: Combatant): string {
         const seat = this.drivers.findIndex((d) => d.seat.combatant === c)
@@ -181,15 +225,27 @@ export class Hud {
     // ------------------------------------------------------------------ layout
 
     private place(): void {
-        this.layout = hudLayout(this.drivers.length, window.innerWidth, window.innerHeight)
+        const width = window.innerWidth
+        const height = window.innerHeight
+        this.layout = hudLayout(Math.max(1, this.drivers.length), width, height)
         const { views, pods, shared } = this.layout
-        const blockers = [...pods, ...(shared && this.console ? [shared.rect] : [])]
+        // The console: in a corner (one seat), across the seam (two), at the cross of four views (the
+        // round centre pod's place, until it's built)
+        const console: Rect | null = !shared
+            ? null
+            : shared.kind === 'console'
+              ? shared.rect
+              : { x: Math.round(width / 2 - CONSOLE.w / 2), y: Math.round(height / 2 - CONSOLE.h / 2), w: CONSOLE.w, h: CONSOLE.h }
+        const blockers = [...pods, ...(console && this.console ? [console] : [])]
         this.drivers.forEach((d, i) => {
             const pod = pods[i]
+            const view = views[i]
             Object.assign(d.pod.el.style, { left: `${pod.x}px`, top: `${pod.y}px` })
-            d.world.setView(views[i], blockers)
+            d.world.setView(view, blockers)
+            // Each seat's controls along the bottom of its own view
+            Object.assign(d.keys.el.style, { left: `${view.x + view.w / 2}px`, bottom: `${height - view.y - view.h + INSET}px` })
         })
-        if (this.console && shared) Object.assign(this.console.el.style, { left: `${shared.rect.x}px`, top: `${shared.rect.y}px` })
+        if (this.console && console) Object.assign(this.console.el.style, { left: `${console.x}px`, top: `${console.y}px` })
     }
 
     // ------------------------------------------------------------------ frame
@@ -209,7 +265,14 @@ export class Hud {
 
         if (this.console && race) {
             const running = race.state === 'running'
-            this.console.setClock('LAP', formatTime(running ? race.lapTime : 0, 1))
+            // One seat: its lap; split screen: the race's clock, everyone's
+            const solo = this.drivers.length === 1 ? this.drivers[0].seat.run : null
+            if (solo) this.console.setClock('LAP', formatTime(running && !solo.done ? solo.lapTime : 0, 1))
+            else {
+                // Everyone at the screen home: stopped at the last of their flags
+                const flags = this.drivers.map((d) => d.seat.run?.result?.time ?? race.clock)
+                this.console.setClock('RACE', formatTime(running ? race.clock : race.state === 'finished' ? Math.max(...flags) : 0, 1))
+            }
             if (standings) {
                 const rows: ConsoleRow[] = []
                 for (const entry of standings.order) {
@@ -227,13 +290,15 @@ export class Hud {
                     const seat = this.drivers.findIndex((d) => d.seat.combatant === c)
                     return { id: c.id, x: c.position.x, z: c.position.z, seat: seat < 0 ? null : seat + 1, color: seat < 0 ? aiColor : playerColors[seat] }
                 })
-            this.console.updateMap(theta, cars, running ? race.gates[race.nextGate].distance : null)
+            this.console.updateMap(theta, cars, running && solo && !solo.done ? race.gates[solo.nextGate].distance : null)
         }
 
         // The controls: on the grid, or the first seconds on the proving grid
-        const device = this.drivers[0]?.seat.device() ?? 'keys'
-        this.keys.setDevice(device)
-        this.keys.setVisible(race ? race.state === 'grid' : elapsed - this.driveSince < 8)
+        const keysOn = race ? race.state === 'grid' : elapsed - this.driveSince < 8
+        for (const d of this.drivers) {
+            d.keys.setDevice(d.seat.strip())
+            d.keys.setVisible(keysOn)
+        }
 
         if (this.stats) {
             this.frames++
@@ -260,10 +325,11 @@ export class Hud {
         d.pod.configure(signals.car, signals.redline, d.index + 1, signals.chargeSlots)
 
         let podRace: PodRace = { position: null, of: 1, laps: 3, lapsDone: 0, lapShare: 0, distance: null }
-        if (race) {
+        const run = d.seat.run
+        if (race && run) {
             const length = this.options.track?.length ?? 1
             const progress = standings?.progressOf(me.id) ?? null
-            const lapsDone = Math.max(0, race.lap - 1)
+            const lapsDone = Math.max(0, run.lap - 1)
             podRace = {
                 position: standings?.positionOf(me.id) ?? null,
                 of: Math.max(1, standings?.order.length ?? 1),
@@ -271,7 +337,7 @@ export class Hud {
                 lapsDone,
                 // The share of this lap, from the car's own progress (the grid sits behind the line)
                 lapShare: race.state === 'running' && progress !== null ? Math.max(0, Math.min(1, progress / length - lapsDone)) : 0,
-                distance: standings?.distanceOf(me.id) ?? race.distance,
+                distance: standings?.distanceOf(me.id) ?? run.distance,
             }
         }
         d.pod.update(signals, podRace, this.messageFor(d, signals, trackName), this.time, dt)
@@ -304,9 +370,10 @@ export class Hud {
     /** Standing conditions first, then whatever event is showing, then the idle line. */
     private messageFor(d: DriverView, signals: DriverSignals, trackName: string | null): Message | null {
         const race = this.options.race
+        const run = d.seat.run
         if (!signals.alive) return { text: `WRECKED - BACK ${Math.max(1, Math.ceil(signals.wreckedFor))}`, tone: 'warn' }
         if (race?.state === 'countdown') return { text: '', tone: 'info', lights: this.lights.green ? 3 : this.lights.count }
-        if (race?.wrongWay) return { text: 'WRONG WAY', tone: 'warn' }
+        if (run?.wrongWay) return { text: 'WRONG WAY', tone: 'warn' }
         const event = d.messages.active(this.time)
         if (event) return event
         if (!race) return { text: 'PROVING GRID', tone: 'info' }
@@ -314,12 +381,13 @@ export class Hud {
         // Racing: how far behind the car ahead, or, leading, how far ahead of the one behind
         const standings = this.options.standings
         const id = d.seat.combatant.id
-        if (race.state === 'running' && standings) {
+        if (race.state === 'running' && standings && !run?.done) {
             const ahead = standings.gapAhead(id)
             if (ahead) return { text: `+${formatGap(ahead.seconds)} TO ${ordinal(ahead.place)}`, tone: 'info' }
             const behind = standings.gapBehind(id)
             if (behind !== null) return { text: `LEADING +${Math.min(99.9, behind).toFixed(1)}`, tone: 'info' }
         }
-        return { text: race.best ? `BEST LAP ${formatTime(race.best.time, 1)}` : (trackName ?? '').toUpperCase(), tone: 'info' }
+        if (run?.result) return { text: `FINISH ${ordinal(run.result.place)}`, tone: run.result.place === 1 ? 'best' : 'info' }
+        return { text: run?.best ? `BEST LAP ${formatTime(run.best.time, 1)}` : (trackName ?? '').toUpperCase(), tone: 'info' }
     }
 }

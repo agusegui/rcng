@@ -52,6 +52,11 @@ export class FollowCamera {
     lookHeight = 0
     /** The followed car's turbo boost (0..1): the lens opens a little with it. */
     boost = 0
+    /**
+     * The lens's reach, as a share of its height (1: as framed for the whole screen). A split-screen
+     * view below the full height closes it to match, so the road keeps its size on screen.
+     */
+    lens = 1
     private manualUntil = 0
     private glide: { phi: number; radius: number; until: number } | null = null
     private clock = 0
@@ -64,7 +69,12 @@ export class FollowCamera {
         this.glide = { phi, radius, until: this.clock + 2.5 }
     }
 
-    constructor(private readonly camera: THREE.PerspectiveCamera, element: HTMLElement) {
+    /** `element`: where a drag orbits and the wheel zooms (null: the pad's right stick only, a split-screen seat's camera). */
+    constructor(
+        readonly camera: THREE.PerspectiveCamera,
+        element: HTMLElement | null,
+    ) {
+        if (!element) return
         element.addEventListener('pointerdown', (event) => {
             this.dragging = true
             element.setPointerCapture(event.pointerId)
@@ -162,7 +172,8 @@ export class FollowCamera {
             const radius = this.iso.radius * this.isoZoom * (1 + clamp(speed / 45, 0, 1) * 0.18)
             this.radius += (radius - this.radius) * damp(1.2, dt)
         }
-        const fov = (this.iso ? this.iso.fov : BASE_FOV) * (1 + BOOST_FOV * this.boost)
+        const open = (this.iso ? this.iso.fov : BASE_FOV) * (1 + BOOST_FOV * this.boost)
+        const fov = this.lens === 1 ? open : THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(open) / 2) * this.lens))
         if (Math.abs(this.camera.fov - fov) > 0.01) {
             this.camera.fov += (fov - this.camera.fov) * damp(4, dt)
             if (Math.abs(this.camera.fov - fov) < 0.02) this.camera.fov = fov

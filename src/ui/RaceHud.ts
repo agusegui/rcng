@@ -2,7 +2,7 @@
 // messages and a minimap that turns with the camera so "up" is always where you look.
 
 import { surfaces } from '../data/surfaces'
-import type { LapRecord, Race } from '../race/Race'
+import type { LapRecord, LapRun, Race } from '../race/Race'
 import type { Track } from '../world/map/Track'
 import './race.css'
 
@@ -34,7 +34,7 @@ export class RaceHud {
     private readonly radius: number
     private lastMinimap = 0
 
-    constructor(parent: HTMLElement, private readonly race: Race, private readonly track: Track, mapName: string) {
+    constructor(parent: HTMLElement, private readonly race: Race, private readonly run: LapRun, private readonly track: Track, mapName: string) {
         parent.insertAdjacentHTML(
             'beforeend',
             `<div class="race">
@@ -83,9 +83,10 @@ export class RaceHud {
 
         race.events.on('lights', (count, green) => this.setLights(count, green))
         race.events.on('message', (text, tone) => this.flash(text, tone))
-        race.events.on('sector', (index, time, best) => this.setSector(index, time, best))
-        race.events.on('lap', (record) => this.onLap(record))
-        race.events.on('profile', () => this.refreshLabels())
+        run.events.on('message', (text, tone) => this.flash(text, tone))
+        run.events.on('sector', (index, time, best) => this.setSector(index, time, best))
+        run.events.on('lap', (record) => this.onLap(record))
+        run.events.on('profile', () => this.refreshLabels())
         race.events.on('state', (state) => {
             if (state === 'grid') {
                 this.sectorChips.forEach((chip) => this.resetChip(chip))
@@ -146,16 +147,16 @@ export class RaceHud {
     }
 
     private refreshLabels(): void {
-        this.lastLabel.textContent = `LAST ${this.race.lastLap ? formatTime(this.race.lastLap.time) : '–'}`
-        this.bestLabel.textContent = `BEST ${this.race.best ? formatTime(this.race.best.time) : '–'}`
+        this.lastLabel.textContent = `LAST ${this.run.lastLap ? formatTime(this.run.lastLap.time) : '–'}`
+        this.bestLabel.textContent = `BEST ${this.run.best ? formatTime(this.run.best.time) : '–'}`
     }
 
     /** `theta`: the follow camera's azimuth, so the map turns with the view. */
     update(elapsed: number, car: { x: number; z: number; yaw: number }, theta: number): void {
-        const race = this.race
-        this.timer.textContent = formatTime(race.state === 'running' ? race.lapTime : 0)
-        this.lapLabel.textContent = race.state === 'running' ? `LAP ${race.lap}` : race.state === 'countdown' ? 'READY' : 'GRID'
-        this.root.classList.toggle('is-wrong-way', race.wrongWay)
+        const { race, run } = this
+        this.timer.textContent = formatTime(race.state === 'running' ? run.lapTime : 0)
+        this.lapLabel.textContent = race.state === 'running' ? `LAP ${run.lap}` : race.state === 'countdown' ? 'READY' : 'GRID'
+        this.root.classList.toggle('is-wrong-way', run.wrongWay)
         if (elapsed - this.lastMinimap > 1 / 30) {
             this.lastMinimap = elapsed
             this.drawMinimap(car, theta)
@@ -216,7 +217,7 @@ export class RaceHud {
         ctx.stroke()
         // Next gate
         if (this.race.state === 'running') {
-            const gate = this.race.gates[this.race.nextGate]
+            const gate = this.race.gates[this.run.nextGate]
             const sample = samples[this.track.indexAt(gate.distance)]
             const [gx, gy] = project(sample.position.x, sample.position.z)
             ctx.strokeStyle = '#ffffff'

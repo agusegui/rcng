@@ -97,10 +97,9 @@ export class World {
     static airSpinDamping = 3
     static readonly groundSpinDamping = 0.1
 
-    /** Grid slot behind the start line (0 = pole). */
+    /** A car on its grid slot behind the start line (0 = pole; the layout is the track's). */
     gridPose(slot = 0): { position: THREE.Vector3; yaw: number } {
-        const row = Math.floor(slot / 2)
-        const side = slot % 2 ? 1 : -1
-        return this.track.poseAt(this.track.length - 9 - row * 8, side * 2.4 * (slot > 0 ? 1 : 0))
+        const { distance, lateral } = this.track.gridSlot(slot)
+        return this.track.poseAt(distance, lateral)
     }
 }

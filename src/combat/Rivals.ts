@@ -118,7 +118,14 @@ export class Rival {
 
     place(pose: Pose, track: Track | null): void {
         this.vehicle.moveTo(pose.position, pose.yaw)
-        if (track) this.hint = track.nearest(pose.position.x, pose.position.z, 40)?.index ?? this.hint
+        const hit = track?.nearest(pose.position.x, pose.position.z, 40)
+        if (hit) {
+            this.hint = hit.index
+            // It keeps the line it was put down on for a moment: off the grid, its own column, so
+            // the field doesn't pile into the middle at the green
+            this.lane = this.laneTarget = hit.lateral
+            this.laneTimer = 2.5
+        }
         if (track) this.lastAt = this.distance(track)
         this.stuck = this.reverse = this.flipped = this.lost = 0
         this.stuckCount = 0
@@ -338,7 +345,12 @@ export class Rival {
 }
 
 export class Rivals {
+    /** The ones racing. */
     readonly list: Rival[] = []
+    /** Every one spawned, racing or sat out, in cast order. */
+    private readonly roster: Rival[] = []
+    /** How many race and from where (`field`): the rest sit out. Null: all of them, from their own homes. */
+    private lineup: { count: number; homes: Pose[] } | null = null
     /** Seconds after the green light before they start shooting (let the pack spread out). */
     private calm = 0
 
@@ -371,10 +383,38 @@ export class Rivals {
                 rival.visual = visual
                 rival.combatant.bind(vehicle, visual, arms, livery.material)
                 rival.place(homes[i], this.track)
-                this.list.push(rival)
-                this.combat.add(rival.combatant)
+                this.roster[i] = rival
             }),
         )
+        this.applyLineup()
+    }
+
+    /**
+     * Split screen: `count` of them race, from `homes` (the grid slots behind the players); the rest
+     * sit out, their bodies out of the world and out of the fight. The field stays the same size,
+     * a player in each place given up.
+     */
+    field(count: number, homes: Pose[]): void {
+        this.lineup = { count, homes }
+        this.applyLineup()
+    }
+
+    private applyLineup(): void {
+        const count = this.lineup?.count ?? this.roster.length
+        this.list.length = 0
+        this.roster.forEach((rival, i) => {
+            if (!rival) return
+            const racing = i < count
+            rival.vehicle.body.setEnabled(racing)
+            rival.visual.root.visible = racing
+            if (racing) {
+                const home = this.lineup?.homes[i]
+                if (home) rival.home = home
+                rival.place(rival.home, this.track)
+                this.list.push(rival)
+                this.combat.add(rival.combatant)
+            } else this.combat.remove(rival.combatant)
+        })
     }
 
     find(combatant: Combatant): Rival | undefined {

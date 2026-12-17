@@ -6,6 +6,19 @@ import { Look } from './Look'
 
 const { uniform } = THREE.TSL
 
+/**
+ * A split-screen view: a camera drawn into a rectangle of the canvas (CSS pixels from the top
+ * left), with the shadows and the look's focus on its own car.
+ */
+export interface StageView {
+    camera: THREE.PerspectiveCamera
+    rect: { x: number; y: number; w: number; h: number }
+    /** Where the view's shadows and depth of field centre: what its camera follows. */
+    focus: THREE.Vector3
+    /** Tilt-shift, under the look (the isometric view). */
+    tilt: boolean
+}
+
 /** Renderer, scene, lights. WebGPU first; three falls back to WebGL2 automatically. */
 export class Stage implements CycleHost {
     readonly scene = new THREE.Scene()
@@ -30,6 +43,12 @@ export class Stage implements CycleHost {
     look: Look | null = null
     /** Screen-space shift of the view centre, as a fraction of the viewport (+x = right, +y = up). */
     private readonly framing = { x: 0, y: 0, targetX: 0, targetY: 0 }
+    /** Split screen's views (null: the one full-screen view of `camera`). */
+    private views: StageView[] | null = null
+    /** The look for each split-screen camera but `camera`'s own (which is `look`). */
+    private readonly viewLooks = new Map<THREE.PerspectiveCamera, Look>()
+    /** Before each split-screen view draws: what faces the camera turns to this one (Dust). */
+    onView: ((camera: THREE.PerspectiveCamera) => void) | null = null
 
     private constructor(readonly renderer: THREE.WebGPURenderer, container: HTMLElement) {
         this.backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2'
@@ -196,16 +215,30 @@ export class Stage implements CycleHost {
     }
 
     /** Keep the shadow frustum centered on the car instead of the whole map. */
-    followShadow(target: THREE.Vector3): void {
+    followShadow(target: THREE.Vector3, camera: THREE.Camera = this.camera): void {
         this.sun.target.position.copy(target)
         this.sun.position.copy(target).add(this.sunOffset)
-        this.sky?.position.copy(this.camera.position)
+        this.sky?.position.copy(camera.position)
+    }
+
+    /**
+     * Split screen: each view draws into its own rectangle, its shadows on its own car. One view
+     * or none is the ordinary full-screen view of `camera`.
+     */
+    setViews(views: StageView[] | null): void {
+        this.views = views && views.length > 1 ? views : null
+        // The seam between views: the canvas's own graphite, not the page behind it
+        this.renderer.domElement.style.background = this.views ? '#121212' : ''
+        if (this.views) return
+        if (this.look) this.look.viewSize = null
+        this.resize()
     }
 
     resize(): void {
         const width = window.innerWidth
         const height = window.innerHeight
         this.renderer.setSize(width, height)
+        if (this.views) return // each view's camera takes its rectangle's shape as it draws
         this.camera.aspect = width / height
         this.applyFraming()
     }
@@ -242,7 +275,59 @@ export class Stage implements CycleHost {
 
     render(): void {
         this.cycle?.update()
+        if (this.views) return this.renderViews(this.views)
         if (this.look) return this.look.render(this.sun.target.position)
         this.renderer.render(this.scene, this.camera)
+    }
+
+    /**
+     * Every split-screen view in turn: its rectangle, its shadows, its look. A clear on WebGPU is the
+     * whole canvas whatever the scissor, so only the first view clears; the rest draw over it (each
+     * view's own passes still clear their targets).
+     */
+    private renderViews(views: StageView[]): void {
+        const renderer = this.renderer
+        const ratio = renderer.getPixelRatio()
+        const clears = { all: renderer.autoClear, color: renderer.autoClearColor, depth: renderer.autoClearDepth, stencil: renderer.autoClearStencil }
+        renderer.setScissorTest(true)
+        for (const [index, view] of views.entries()) {
+            const clear = index === 0
+            renderer.autoClear = clear && clears.all
+            renderer.autoClearColor = clear && clears.color
+            renderer.autoClearDepth = clear && clears.depth
+            renderer.autoClearStencil = clear && clears.stencil
+            const { x, y, w, h } = view.rect
+            const camera = view.camera
+            if (Math.abs(camera.aspect - w / h) > 1e-6 || camera.view?.enabled) {
+                camera.aspect = w / h
+                camera.clearViewOffset()
+                camera.updateProjectionMatrix()
+            }
+            renderer.setViewport(x, y, w, h)
+            renderer.setScissor(x, y, w, h)
+            this.followShadow(view.focus, camera)
+            camera.updateMatrixWorld()
+            this.onView?.(camera)
+            const look = this.lookFor(camera)
+            if (!look) {
+                renderer.render(this.scene, camera)
+                continue
+            }
+            if (look.options.tilt !== view.tilt) look.set({ tilt: view.tilt })
+            look.viewSize = { width: Math.max(1, Math.floor(w * ratio)), height: Math.max(1, Math.floor(h * ratio)) }
+            look.render(view.focus)
+        }
+        Object.assign(renderer, { autoClear: clears.all, autoClearColor: clears.color, autoClearDepth: clears.depth, autoClearStencil: clears.stencil })
+        renderer.setScissorTest(false)
+        renderer.setViewport(0, 0, window.innerWidth, window.innerHeight)
+        renderer.setScissor(0, 0, window.innerWidth, window.innerHeight)
+    }
+
+    /** A view's look: `camera`'s is `look`, another camera gets its own, sharing the grade. */
+    private lookFor(camera: THREE.PerspectiveCamera): Look | null {
+        if (!this.look || camera === this.camera) return this.look
+        let look = this.viewLooks.get(camera)
+        if (!look) this.viewLooks.set(camera, (look = new Look(this.renderer, this.scene, camera, this.look)))
+        return look
     }
 }

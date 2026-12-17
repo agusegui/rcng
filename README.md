@@ -70,7 +70,8 @@ pnpm dev            # http://localhost:5173   (?debug tweak panel, ?map=mars|moo
                     #  ?rivals=0 drive alone, ?rivals=<car|name,…> pick them, ?peace weapons silent, ?mute,
                     #  ?view=chase|iso road camera, ?fps frame stats, ?ui=kit the HUD kit on a bench,
                     #  ?classic the look before slice 12, ?time=day|dusk|night|dawn|clock|cycle, ?ao contact shadows,
-                    #  ?ground=0 ?trail=0 ?dust=0 ?look=0 one part of the look off, ?webgl the WebGL 2 fallback)
+                    #  ?ground=0 ?trail=0 ?dust=0 ?look=0 one part of the look off, ?webgl the WebGL 2 fallback,
+                    #  ?players=2|3|4 split screen: P2 on the arrows, P3 and P4 on pads 1 and 2)
 pnpm build          # typecheck + production build
 pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 ```
@@ -104,6 +105,18 @@ pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 | Orbit / zoom camera | drag / wheel | right stick (eases back when let go) |
 
 **Pads.** Any pad the browser maps to the standard layout works: the DualSense, the DualShock 4, Xbox pads and most Bluetooth pads, in Chrome, Edge or Safari. Pair it with the Mac first; the browser shows it to the game at the first button press. Firefox leaves some pads unmapped, and the pod then says `PAD: TRY CHROME`. The pad touched last drives, and the key strip on the grid draws its buttons: the PlayStation's symbols on a Sony pad, Xbox letters on any other. Rumble (Chrome, Edge, Safari) follows the camera's shake (shots, rockets, blasts, rams), plus hits taken, landings and the 2H / 4L clunk. It only runs while the pad is driving. A pad press can't start the browser's audio, so a pad-only player sees `CLICK FOR SOUND` until they click once. Tuning (deadzone, steering curve, look speed, rumble) is in `src/data/pad.ts` and live under **Pad** in `?debug`.
+
+**Split screen.** Two to four players share one screen, with no server. In the paddock, P (or the `+ P2` chip, bottom left) adds a driver on the keyboard's right half. P1 then drives from the left half. A pad joins with its Select button (Create on a PlayStation pad, View on an Xbox pad). Each guest's chip has ‹ › to pick a car no one else has (its pad's d-pad or stick does the same) and × to leave (a pad leaves with Select). The seats last the browser tab. The field is always four cars, so each player takes a rival's place on the grid. Each player has their own view, pod, key strip, camera (iso or chase), lap, sectors and respawn. The race ends once every player has the flag, or 30 s after the first one does. Enter, G, M, N, H, V and T stay with P1; a guest's pad can also start, restart and go back to the paddock.
+
+| Split keyboard | P1, left half | P2, right half |
+|---|---|---|
+| Drive / steer | W A S D | ↑ ← ↓ → |
+| Turbo · brake · 2H / 4L | Left Shift · B · X | Right Shift or I · , · O |
+| Jump · respawn · camera | Space · R · C | U · / · . |
+| Gun · rockets · bomb | F · E · Q | J · K · L |
+| Hydraulics | 1 2 3 4 | |
+
+Each view draws its own shadows and runs its own post at its own size, so four views cost about one full screen of pixels, plus a scene and shadow pass per view. Measured on an M4 Mac in Chrome, 4210×2644 canvas at device pixel ratio 2: about 72 fps alone, 64 with two players, 49 with four.
 
 **The road camera is isometric**, in the spirit of the top-down arcade racers. It looks along a fixed compass diagonal, 45° round from straight behind the start, so the opening run goes diagonally up the screen. It sits about 39° down, about 54 m out, with a 22° lens, so it reads nearly flat. The track scrolls under the car and the camera never turns. It leans toward where the car is going and pulls back a little at speed. Drag to look around (it eases back); the wheel zooms. Fog starts further out and the shadow area grows to match (`Stage.setViewDistance`), and weapon sounds are heard from the point the camera looks at, not from the camera. C switches to the old chase camera and remembers the choice (`rcng.view`). The numbers are `ISO` in `src/main.ts`.
 
@@ -336,17 +349,17 @@ Maps are data (`MapDef`). `World` builds the track spline and road, a heightfiel
 ```
 src/core       ticker (folio timing), inputs (keys + pads), rumble, emitter, maths, flags (the look's switches)
 src/physics    Rapier world + surfaces, VehiclePhysics (folio PhysicsVehicle port)
-src/vehicle    Player (input → controls), VehicleVisual (+ hood), CarLamps (headlights), SuspensionRig, PartsVisual (engine + turbo in the bay), Plumbing (headers, pipes, tips), fitCheck (dev), Livery (runtime repaint), asset loading, placeholders
+src/vehicle    Player (input → controls), rigCar (a split-screen guest's car, whole from its build), VehicleVisual (+ hood), CarLamps (headlights), SuspensionRig, PartsVisual (engine + turbo in the bay), Plumbing (headers, pipes, tips), fitCheck (dev), Livery (runtime repaint), asset loading, placeholders
 src/world      World (map engine entry), Tent (the paddock), Dust (puffs, spray, foam and the haze they leave), noise, TestTrack (?map=proving)
 src/world/map  types (MapDef), Track, Terrain, Scenery; the look: groundLook + groundNoise (terrain detail, wet banks), trail, relief, TrackMarks (tyre marks), waterLook
 src/world/maps index (the lap registry), laps (each lap's outline, length and mix for the garage, without building it), redMesa — the first lap, mars — Mars Crater Run, moon — Moon Rift Run
-src/race       Race — gates, laps, sectors, best lap; Standings — every car's progress, the running order, time gaps; PaceNotes — the lap as rally calls
+src/race       Race — the start, the clock, the flag; LapRun — one player's laps, gates, sectors and best lap; Standings — every car's progress, the running order, time gaps; PaceNotes — the lap as rally calls
 src/render     Stage (WebGPU renderer, lights, shadows, sky), FollowCamera (isometric, chase, showroom, shake), Look (post), DayCycle (day and night), air (lamps and dust, shared), soft (soft particle edges)
 src/combat     Combat (weapons, rounds, bombs, blasts, damage, wrecks), Combatant, ArmsVisual (the arsenal on a car), Rivals (AI cars), Fx (tracers, smoke, sparks, folio fireballs), Sfx (WebAudio), Announcer (kill callouts)
 src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the engine hum, whine and tyre synth, on the audio thread), hall (the reverb)
 src/ui/kit     the dash kit: tokens.css (grid, radii, type, depth), skins (per car, with its pod palette), Sheet (SVG at 1:1), Eye, Tach, Pixels, ModeSwitch, Cells, CountWindow, icons, housings
 src/ui/hud     Hud (assembly), signals (engine → HUD contract), Pod, Nav (pace-note route), Console, TrackMap, WorldLayer (tags, lock, marker), messages, layout (1–4 seats), KeyStrip, Gallery (?ui=kit)
-src/ui         Builder (paddock, in the car's skin; its LAP step), Curtain (the lap switch's), Debug
+src/ui         Builder (paddock, in the car's skin; its LAP step), SeatsPanel (split screen's players), Curtain (the lap switch's), Debug
 src/data       vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), pad (sticks, rumble), parts, arsenal, paint, build — the game's tuning lives here
 art/           refs, palette, Blender build scripts (cars, rig, tyres, engines, arsenal), raw exports, .blend
 ```
@@ -354,7 +367,7 @@ art/           refs, palette, Blender build scripts (cars, rig, tyres, engines, 
 ## Roadmap
 
 - **Credits and the shop.** Race results pay credits (lap time, best-lap beats, sector bests). Parts start locked at their shown price. Prizes unlock tiers.
-- **Multiplayer.** The fight is already per-car (`Combatant`): the player and the rivals use the same code, so a networked car is one more input source. Next: an authoritative host for hits and wrecks.
+- **Multiplayer.** Split screen is in (2–4 players, keyboard halves and pads). Next is online play: the fight is already per car (`Combatant`) and each seat is its own input source (`InputSource`), so a networked car is one more seat. It needs an authoritative host for hits and wrecks.
 - **The fight, deeper.** Pickups on the lap (ammo, a hull patch), a results screen with wrecks and laps, and rivals that pick their weapons by the lap's mix and use the racing line. Rams currently use a contact-force threshold (`RAM_FORCE` in `Combat.ts`) that still needs tuning on the lap.
 - **Add-ons.** Snorkel (deeper mud before stalling), skid plates, roof rack (mass and centre of mass), winch.
 - **Engine weight.** A big-block's mass is only a steering factor today. Moving the centre of mass needs per-part chassis mass.

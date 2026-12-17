@@ -328,6 +328,13 @@ export class Dust {
         this.clock = STEP
     }
 
+    /** Turn the puffs to face a camera (split screen: each view before it draws; sorted for the first). */
+    face(camera: THREE.Camera): void {
+        const m = camera.matrixWorld.elements
+        this.camRight.value.set(m[0], m[1], m[2])
+        this.camUp.value.set(m[4], m[5], m[6])
+    }
+
     /** Once a frame, after the camera has moved: move, light, sort and draw the particles; step the haze. */
     update(dt: number, camera: THREE.Camera): void {
         const bx = -wind.value.x * BREEZE

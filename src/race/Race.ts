@@ -5,11 +5,16 @@
 //
 //   grid ─(throttle / Enter)─► countdown (3 reds, then green) ─► running ─► …laps ─► finished
 //
-// The flag: the player's race ends when it closes lap `laps`. The lap clock stops, the race clock
-// runs on to time everyone else home. Rivals are classified by their own progress round the
+// The race is shared: the lights, the clock, who's home and the result. Each player at the screen
+// has a run of their own (LapRun): laps, sectors, gates, wrong way, best laps. One player, one run;
+// split screen, one per seat.
+//
+// The flag: a player's race ends when their run closes lap `laps`. Its lap clock stops, the race
+// clock runs on to time everyone else home. Rivals are classified by their own progress round the
 // track (Standings, fed through `classify`): a car whose progress reaches `laps` laps has taken the
-// flag. The result is final once every car is home, or `STRAGGLERS` seconds after the player; cars
-// still out then are placed by progress, with a projected time. Enter goes back to the grid.
+// flag. The result is final once every car is home, or `STRAGGLERS` seconds after the first player
+// home; cars still out then (players too) are placed by progress, with a projected time. Enter goes
+// back to the grid.
 
 import * as THREE from 'three/webgpu'
 import { Emitter } from '../core/Emitter'
@@ -34,7 +39,7 @@ export interface Finisher {
     time: number
 }
 
-/** The player's race, told at the flag. */
+/** A player's race, told at the flag. */
 export interface RaceResult {
     /** 1-based, among the cars home so far (it can't change after: everyone later is behind). */
     place: number
@@ -63,24 +68,32 @@ export interface CarProgress {
     progress: number | null
 }
 
+export type MessageTone = 'go' | 'warn' | 'best' | 'info'
+
+/** The race's own: told to every seat. */
 export type RaceEvents = {
     state: [RaceState]
     lights: [number, boolean]
-    lap: [LapRecord, boolean]
-    sector: [number, number, number | null]
-    message: [string, 'go' | 'warn' | 'best' | 'info']
-    profile: [string]
-    /** The player took the flag. */
-    finish: [RaceResult]
-    /** Any car took the flag (the player too): who, and its place. */
+    message: [string, MessageTone]
+    /** Any car took the flag (a player too): who, and its place. */
     finisher: [Finisher, number]
     /** The result is final. */
     results: [Classified[]]
 }
 
+/** One player's run: told to that seat. */
+export type RunEvents = {
+    lap: [LapRecord, boolean]
+    sector: [number, number, number | null]
+    message: [string, MessageTone]
+    profile: [string]
+    /** This player took the flag. */
+    finish: [RaceResult]
+}
+
 const COUNTDOWN_STEP = 0.8
 const LIGHTS = 3
-/** Seconds after the player's flag that the result waits for the rest. */
+/** Seconds after the first player's flag that the result waits for the rest. */
 const STRAGGLERS = 30
 /**
  * The cool-down lap's cruise for every car home, in `VehiclePhysics.speed` units (the HUD shows
@@ -95,51 +108,23 @@ export class Race {
     state: RaceState = 'grid'
     /** Laps in a race (the HUD counts them down); closing the last one is the flag. */
     readonly laps = 3
-    lap = 0
-    /** Real-time seconds into the current lap (it stops at the flag). */
-    lapTime = 0
-    /** Real-time seconds since the green: runs on after the player's flag, to time the rest home. */
+    /** Real-time seconds since the green: runs on after the players' flags, to time the rest home. */
     clock = 0
-    /** This race's laps so far, in order. */
-    records: LapRecord[] = []
     /** Cars home, in the order they took the flag. */
     finishers: Finisher[] = []
-    /** The player's race, once it has taken the flag. */
-    result: RaceResult | null = null
     /** The final classification (empty until the result closes). */
     classification: Classified[] = []
-    lastLap: LapRecord | null = null
-    best: LapRecord | null = null
-    /** Best time of each sector (session + saved), for deltas. */
-    bestSectors: (number | null)[]
-    currentSectors: number[] = []
-    /** Metres from the start line (0..length). */
-    distance = 0
-    /** Sample index the car is nearest to. */
-    sampleIndex = 0
-    wrongWay = false
     readonly gates: Gate[]
-    nextGate = 0
-
+    /** The players' runs, one per seat (seat order). */
+    readonly runs: LapRun[] = []
+    /** The race clock when the first player took the flag (null: none home yet). */
+    private firstFlag: number | null = null
     private countdown = 0
-    private missedWarned = -1
-    private sectorStartTime = 0
-    private wrongWayTimer = 0
-    private lastGateDistance: number
-    private storageKey: string
 
-    /**
-     * `profile`: whose records these are — best laps are kept per car. `playerId`: the player's
-     * combatant, as it appears among the finishers and in the classification.
-     */
     constructor(
-        private readonly track: Track,
-        private readonly mapId: string,
-        profile: string,
-        readonly playerId: number,
+        readonly track: Track,
+        readonly mapId: string,
     ) {
-        this.storageKey = `rcng.best.${mapId}.${profile}`
-        this.bestSectors = track.sectorStarts.map(() => null)
         // Gates: every sector boundary, plus evenly spaced ones that aren't crowding a
         // boundary; the finish line is last.
         const distances = track.sectorStarts.slice(1).map((d) => Math.round(d))
@@ -153,8 +138,6 @@ export class Race {
         distances.sort((a, b) => a - b)
         this.gates = distances.map((distance) => ({ distance, sectorEnd: this.sectorEndingAt(distance) }))
         this.gates.push({ distance: track.length, sectorEnd: track.sectorStarts.length - 1 })
-        this.lastGateDistance = track.length - 9
-        this.load()
     }
 
     private sectorEndingAt(distance: number): number | null {
@@ -162,34 +145,36 @@ export class Race {
         return index > 0 ? index - 1 : null
     }
 
-    // ------------------------------------------------------------------ control
+    // ------------------------------------------------------------------ players
 
-    /** Switch whose best lap and sectors are shown (car swap). Also returns to the grid. */
-    setProfile(profile: string): void {
-        this.storageKey = `rcng.best.${this.mapId}.${profile}`
-        this.best = null
-        this.lastLap = null
-        this.bestSectors = this.track.sectorStarts.map(() => null)
-        this.load()
-        this.reset()
-        this.events.emit('profile', profile)
+    /** A seat joins: `id` is its combatant, `profile` its car (best laps are kept per car). */
+    addRun(id: number, profile: string): LapRun {
+        const run = new LapRun(this, id, profile)
+        this.runs.push(run)
+        return run
     }
+
+    /** A seat leaves. */
+    removeRun(run: LapRun): void {
+        const index = this.runs.indexOf(run)
+        if (index >= 0) this.runs.splice(index, 1)
+    }
+
+    /** Is this car (combatant id) a player's? */
+    isPlayer(id: number): boolean {
+        return this.runs.some((run) => run.id === id)
+    }
+
+    // ------------------------------------------------------------------ control
 
     /** Back to the grid (Enter). */
     reset(): void {
         this.setState('grid')
-        this.lap = 0
-        this.lapTime = 0
         this.clock = 0
-        this.records = []
         this.finishers = []
-        this.result = null
         this.classification = []
-        this.nextGate = 0
-        this.missedWarned = -1
-        this.currentSectors = []
-        this.lastGateDistance = this.track.length - 9
-        this.wrongWay = false
+        this.firstFlag = null
+        for (const run of this.runs) run.reset()
         this.events.emit('lights', 0, false)
     }
 
@@ -200,7 +185,7 @@ export class Race {
         this.setState('countdown')
     }
 
-    /** True while the car must be held on the grid. */
+    /** True while the cars must be held on the grid. */
     get holding(): boolean {
         return this.state === 'grid' || this.state === 'countdown'
     }
@@ -210,36 +195,30 @@ export class Race {
         return this.finishers.some((finisher) => finisher.id === id)
     }
 
-    /** Where to respawn: the last gate passed this lap, or the grid. */
-    respawnDistance(): number {
-        return this.lastGateDistance
-    }
-
     // ------------------------------------------------------------------ update
 
-    update(dt: number, position: THREE.Vector3, velocity: THREE.Vector3): void {
+    /** Once a frame, before the runs: the lights and the clock. */
+    update(dt: number): void {
         if (this.state === 'countdown') this.updateCountdown(dt)
-        this.updateProgress(position, velocity, dt)
-        if (this.state === 'running') this.lapTime += dt
         if (this.state === 'running' || this.state === 'finished') this.clock += dt
     }
 
     /**
-     * Every frame, after the player's own update: the other cars' progress (Standings). A car
-     * reaching the full distance takes the flag; the result closes once everyone is home, or
-     * `STRAGGLERS` seconds after the player. The player's flag is its own last lap (gated, so a
-     * cut lap doesn't count), never its progress.
+     * Every frame, after the runs: every car's progress (Standings). A rival reaching the full
+     * distance takes the flag; a player's flag is their run's last lap (gated, so a cut lap doesn't
+     * count), never their progress. The result closes once everyone is home, or `STRAGGLERS`
+     * seconds after the first player home.
      */
     classify(cars: CarProgress[]): void {
         if (this.state !== 'running' && this.state !== 'finished') return
         const distance = this.laps * this.track.length
         for (const car of cars) {
-            if (car.id === this.playerId || car.progress === null || car.progress < distance) continue
+            if (this.isPlayer(car.id) || car.progress === null || car.progress < distance) continue
             this.recordFinisher(car.id)
         }
-        if (this.state !== 'finished' || this.classification.length) return
-        const out = cars.filter((car) => car.id !== this.playerId && !this.hasFinished(car.id))
-        if (out.length && this.clock - this.result!.time < STRAGGLERS) return
+        if (this.firstFlag === null || this.classification.length) return
+        const out = cars.filter((car) => !this.hasFinished(car.id))
+        if (out.length && this.clock - this.firstFlag < STRAGGLERS) return
         this.close(out, distance)
     }
 
@@ -252,23 +231,169 @@ export class Race {
         }
         this.events.emit('lights', LIGHTS, true)
         this.events.emit('message', 'GO', 'go')
-        this.lap = 1
-        this.lapTime = 0
         this.clock = 0
-        this.records = []
         this.finishers = []
-        this.result = null
         this.classification = []
-        this.sectorStartTime = 0
-        this.currentSectors = []
-        this.nextGate = 0
+        this.firstFlag = null
+        for (const run of this.runs) run.start()
         this.setState('running')
         // Lights off a moment later
         setTimeout(() => this.state === 'running' && this.events.emit('lights', 0, false), 1500)
     }
 
+    /** A run closed its last lap: that player is home. The race is over for the players once all are. */
+    flag(run: LapRun): number {
+        const place = this.recordFinisher(run.id)
+        if (this.firstFlag === null) this.firstFlag = this.clock
+        if (this.runs.every((other) => other.done)) this.setState('finished')
+        return place
+    }
+
+    /** A car home (once): its place. */
+    private recordFinisher(id: number): number {
+        const index = this.finishers.findIndex((finisher) => finisher.id === id)
+        if (index >= 0) return index + 1
+        const finisher = { id, time: this.clock }
+        this.finishers.push(finisher)
+        this.events.emit('finisher', finisher, this.finishers.length)
+        return this.finishers.length
+    }
+
+    /**
+     * The result closes: everyone home in flag order, then the cars still out by progress. A player
+     * still out is placed with them, and their run ends there.
+     */
+    private close(out: CarProgress[], distance: number): void {
+        const rows: Classified[] = this.finishers.map((finisher, i) => ({
+            id: finisher.id,
+            place: i + 1,
+            time: finisher.time,
+            projected: finisher.time,
+            lapsDown: 0,
+            finished: true,
+        }))
+        const clock = Math.max(this.clock, 1e-3)
+        for (const car of [...out].sort((a, b) => (b.progress ?? -Infinity) - (a.progress ?? -Infinity))) {
+            const progress = car.progress ?? 0
+            const short = Math.max(0, distance - progress)
+            // Its average pace so far (the grid sits a few metres behind the line, close enough)
+            const pace = Math.max(progress / clock, 1)
+            rows.push({
+                id: car.id,
+                place: rows.length + 1,
+                time: null,
+                projected: Math.max(clock, this.clock + short / pace),
+                lapsDown: Math.floor(short / this.track.length),
+                finished: false,
+            })
+        }
+        this.classification = rows
+        for (const run of this.runs) if (!run.done) run.cutOff(rows.find((row) => row.id === run.id)?.place ?? rows.length)
+        if (this.state !== 'finished') this.setState('finished')
+        this.events.emit('results', rows)
+    }
+
+    private setState(state: RaceState): void {
+        this.state = state
+        this.events.emit('state', state)
+    }
+}
+
+/**
+ * One player's race: the laps, sectors and gates their car has driven, wrong way, and their car's
+ * best lap on this map. Fed the car's position every frame.
+ */
+export class LapRun {
+    readonly events = new Emitter<RunEvents>()
+    lap = 0
+    /** Real-time seconds into the current lap (it stops at the flag). */
+    lapTime = 0
+    /** This race's laps so far, in order. */
+    records: LapRecord[] = []
+    /** This player's race, once they've taken the flag. */
+    result: RaceResult | null = null
+    lastLap: LapRecord | null = null
+    best: LapRecord | null = null
+    /** Best time of each sector (session + saved), for deltas. */
+    bestSectors: (number | null)[]
+    currentSectors: number[] = []
+    /** Metres from the start line (0..length). */
+    distance = 0
+    /** Sample index the car is nearest to. */
+    sampleIndex = 0
+    wrongWay = false
+    nextGate = 0
+    /** Took the flag (or was placed when the result closed): on the cool-down lap. */
+    done = false
+
+    private missedWarned = -1
+    private sectorStartTime = 0
+    private wrongWayTimer = 0
+    private lastGateDistance: number
+    private storageKey: string
+
+    constructor(
+        private readonly race: Race,
+        /** The player's combatant, as it appears among the finishers and in the classification. */
+        readonly id: number,
+        profile: string,
+    ) {
+        this.storageKey = `rcng.best.${race.mapId}.${profile}`
+        this.bestSectors = race.track.sectorStarts.map(() => null)
+        this.lastGateDistance = race.track.length - 9
+        this.load()
+    }
+
+    /** Switch whose best lap and sectors are shown (car swap). */
+    setProfile(profile: string): void {
+        this.storageKey = `rcng.best.${this.race.mapId}.${profile}`
+        this.best = null
+        this.lastLap = null
+        this.bestSectors = this.race.track.sectorStarts.map(() => null)
+        this.load()
+        this.reset()
+        this.events.emit('profile', profile)
+    }
+
+    /** Back to the grid. */
+    reset(): void {
+        this.lap = 0
+        this.lapTime = 0
+        this.records = []
+        this.result = null
+        this.done = false
+        this.nextGate = 0
+        this.missedWarned = -1
+        this.currentSectors = []
+        this.lastGateDistance = this.race.track.length - 9
+        this.wrongWay = false
+        this.wrongWayTimer = 0
+    }
+
+    /** The green light: lap 1. */
+    start(): void {
+        this.lap = 1
+        this.lapTime = 0
+        this.records = []
+        this.result = null
+        this.done = false
+        this.sectorStartTime = 0
+        this.currentSectors = []
+        this.nextGate = 0
+    }
+
+    /** Where to respawn: the last gate passed this lap, or the grid. */
+    respawnDistance(): number {
+        return this.lastGateDistance
+    }
+
+    update(dt: number, position: THREE.Vector3, velocity: THREE.Vector3): void {
+        this.updateProgress(position, velocity, dt)
+        if (this.race.state === 'running' && !this.done) this.lapTime += dt
+    }
+
     private updateProgress(position: THREE.Vector3, velocity: THREE.Vector3, dt: number): void {
-        const track = this.track
+        const track = this.race.track
         // Local search follows the car; fall back to a global search after teleports
         let hit = track.nearestLocal(position.x, position.z, this.sampleIndex, 10)
         if (hit.distanceSq > 30 * 30) hit = track.nearest(position.x, position.z, 120) ?? hit
@@ -289,8 +414,8 @@ export class Race {
             if (wrong) this.events.emit('message', 'WRONG WAY', 'warn')
         }
 
-        if (this.state !== 'running') return
-        const gate = this.gates[this.nextGate]
+        if (this.race.state !== 'running' || this.done) return
+        const gate = this.race.gates[this.nextGate]
         const onRoad = Math.abs(hit.lateral) < sample.width / 2 + 8
         let delta = current - previous
         if (delta < -track.length / 2) delta += track.length
@@ -339,69 +464,31 @@ export class Race {
         this.currentSectors = []
         this.nextGate = 0
         this.missedWarned = -1
-        if (this.lap > this.laps) this.takeFlag()
+        if (this.lap > this.race.laps) this.takeFlag()
     }
 
-    /** The player's last lap closed: its race is over. Everyone else is timed home on the clock. */
+    /** The last lap closed: this player's race is over. Everyone else is timed home on the clock. */
     private takeFlag(): void {
-        this.lap = this.laps + 1
+        this.lap = this.race.laps + 1
         this.lapTime = 0
-        this.setState('finished')
-        const place = this.recordFinisher(this.playerId)
+        this.done = true
+        const place = this.race.flag(this)
         const best = this.records.reduce((a, b) => (b.time < a.time ? b : a))
-        this.result = { place, time: this.clock, laps: [...this.records], best }
+        this.result = { place, time: this.race.clock, laps: [...this.records], best }
         this.events.emit('finish', this.result)
         this.events.emit('message', `FINISH ${ordinal(place)}`, place === 1 ? 'best' : 'go')
     }
 
-    /** A car home (once): its place. */
-    private recordFinisher(id: number): number {
-        const index = this.finishers.findIndex((finisher) => finisher.id === id)
-        if (index >= 0) return index + 1
-        const finisher = { id, time: this.clock }
-        this.finishers.push(finisher)
-        this.events.emit('finisher', finisher, this.finishers.length)
-        return this.finishers.length
-    }
-
-    /** The result closes: everyone home in flag order, then the cars still out by progress. */
-    private close(out: CarProgress[], distance: number): void {
-        const rows: Classified[] = this.finishers.map((finisher, i) => ({
-            id: finisher.id,
-            place: i + 1,
-            time: finisher.time,
-            projected: finisher.time,
-            lapsDown: 0,
-            finished: true,
-        }))
-        const clock = Math.max(this.clock, 1e-3)
-        for (const car of [...out].sort((a, b) => (b.progress ?? -Infinity) - (a.progress ?? -Infinity))) {
-            const progress = car.progress ?? 0
-            const short = Math.max(0, distance - progress)
-            // Its average pace so far (the grid sits a few metres behind the line, close enough)
-            const pace = Math.max(progress / clock, 1)
-            rows.push({
-                id: car.id,
-                place: rows.length + 1,
-                time: null,
-                projected: Math.max(clock, this.clock + short / pace),
-                lapsDown: Math.floor(short / this.track.length),
-                finished: false,
-            })
-        }
-        this.classification = rows
-        this.events.emit('results', rows)
-    }
-
-    private setState(state: RaceState): void {
-        this.state = state
-        this.events.emit('state', state)
+    /** Still out when the result closed: placed by progress, and on the cool-down lap from here. */
+    cutOff(place: number): void {
+        this.done = true
+        this.events.emit('message', `FINISH ${ordinal(place)}`, 'info')
     }
 
     private load(): void {
         try {
             // Best laps used to be per map only, set with Buggy 01 (the only car then): hand them to it.
-            const legacy = `rcng.best.${this.mapId}`
+            const legacy = `rcng.best.${this.race.mapId}`
             if (this.storageKey.endsWith('.buggy01') && localStorage.getItem(this.storageKey) === null && localStorage.getItem(legacy) !== null) {
                 localStorage.setItem(this.storageKey, localStorage.getItem(legacy)!)
                 localStorage.removeItem(legacy)

@@ -7,7 +7,8 @@
 //   shuts. 4L's straight-cut gears whine with road speed. The tyres rumble on the ground under them.
 // - The player's car sits in the middle, idling on the deck in the paddock, and blips when a part
 //   is fitted. Rivals come from where they are: quieter with distance, from their side, and bent
-//   in pitch as they pass.
+//   in pitch as they pass. Split screen shares the speakers: every player's car sits in the middle
+//   (a little quieter each, so two or four don't roar), and a rival is heard from the nearest one.
 
 import * as THREE from 'three/webgpu'
 import type { Sfx } from '../combat/Sfx'
@@ -33,6 +34,8 @@ interface Voice {
     /** Last frame's pedal (the blow-off). */
     pedal: number
     blowWait: number
+    /** Seconds the car has had no wheel down (a player's: the landing's thump). */
+    air: number
 }
 
 const SPEED_OF_SOUND = 343
@@ -47,8 +50,6 @@ export class CarAudio {
     private hall: { input: ConvolverNode; send: GainNode } | null = null
     /** Seconds since the last blip (a part fitted on the deck). */
     private blipAge = Infinity
-    /** Seconds the player's car has had no wheel down. */
-    private air = 0
 
     constructor(private readonly sfx: Sfx) {}
 
@@ -58,11 +59,11 @@ export class CarAudio {
     }
 
     /**
-     * Once a frame. `listener`: the player's car (rivals are heard from it); `right`: the
-     * camera's right, for which side a rival is on; `driving`: on the road (rivals and tyres
+     * Once a frame. `listeners`: the players' cars (a rival is heard from the nearest); `right`:
+     * the camera's right, for which side a rival is on; `driving`: on the road (rivals and tyres
      * are heard, the paddock idle is not).
      */
-    update(cars: CarSound[], listener: VehiclePhysics, right: THREE.Vector3, driving: boolean, dt: number): void {
+    update(cars: CarSound[], listeners: VehiclePhysics[], right: THREE.Vector3, driving: boolean, dt: number): void {
         const bus = this.sfx.bus
         if (!bus) return
         if (!this.loading) {
@@ -82,13 +83,15 @@ export class CarAudio {
         }
         this.hall.send.gain.setTargetAtTime(mix.reverb, bus.context.currentTime, 0.05)
 
+        // Each player's engine a little quieter in split screen: together about as loud as one
+        const share = 1 / Math.sqrt(Math.max(1, cars.filter((car) => car.player).length))
         for (const car of cars) {
             const voice = this.voices.get(car.vehicle) ?? this.add(car, bus)
             if (voice.profile !== car.profile) {
                 voice.profile = car.profile
                 voice.node.port.postMessage({ voice: car.profile })
             }
-            this.voice(car, voice, listener, right, driving, dt)
+            this.voice(car, voice, nearest(car.vehicle, listeners), right, driving, share, dt)
             voice.node.port.postMessage({ state: voice.state })
         }
 
@@ -111,12 +114,13 @@ export class CarAudio {
             state: { revs: 0.12, bend: 1, load: 0, whines: [0, 0, 0, 0, 0, 0], road: 0, roadTone: 300, grit: 0, gain: 0, pan: 0, hold: 0.25 },
             pedal: 0,
             blowWait: 0,
+            air: 0,
         }
         this.voices.set(car.vehicle, voice)
         return voice
     }
 
-    private voice(car: CarSound, voice: Voice, listener: VehiclePhysics, right: THREE.Vector3, driving: boolean, dt: number): void {
+    private voice(car: CarSound, voice: Voice, listener: VehiclePhysics | null, right: THREE.Vector3, driving: boolean, share: number, dt: number): void {
         const { vehicle, profile } = car
         const state = voice.state
         const pedal = vehicle.disabled ? 0 : Math.min(1, Math.abs(car.controls.accelerating))
@@ -136,7 +140,7 @@ export class CarAudio {
         let near = 1
         let pan = 0
         let bend = 1
-        if (!car.player) {
+        if (!car.player && listener) {
             toCar.subVectors(vehicle.position, listener.position)
             const distance = toCar.length()
             near = driving ? mix.rivals / (1 + (distance / mix.hearing) ** 2) : 0
@@ -154,7 +158,7 @@ export class CarAudio {
         state.revs = revs
         state.bend = bend
         state.load = load
-        state.gain = vehicle.disabled ? 0 : mix.engine * (car.player ? (driving ? 1 : mix.garage) : near)
+        state.gain = vehicle.disabled ? 0 : mix.engine * (car.player ? (driving ? share : mix.garage) : near)
         state.pan = pan
 
         // Whines: 4L's gears with road speed, the blower with the revs, the turbo with its boost
@@ -182,18 +186,29 @@ export class CarAudio {
             if (grounded.length) {
                 const ground = mostly(grounded.map((wheel) => wheel.surface))
                 const road = roadVoices[ground]
-                state.road = mix.road * road.gain * Math.min(1, vehicle.speed / 10) * (grounded.length / vehicle.wheels.length)
+                state.road = mix.road * road.gain * share * Math.min(1, vehicle.speed / 10) * (grounded.length / vehicle.wheels.length)
                 state.roadTone = road.tone
                 state.grit = road.grit * Math.min(1, vehicle.speed / 8)
             }
             // Landing a jump
-            if (vehicle.wheelsInContact === 0) this.air += dt
+            if (vehicle.wheelsInContact === 0) voice.air += dt
             else {
-                if (this.air > 0.35) this.sfx.land(Math.min(1, (this.air - 0.25) / 1))
-                this.air = 0
+                if (voice.air > 0.35) this.sfx.land(Math.min(1, (voice.air - 0.25) / 1))
+                voice.air = 0
             }
         }
     }
+}
+
+/** The listener nearest a car (null: none). */
+function nearest(vehicle: VehiclePhysics, listeners: VehiclePhysics[]): VehiclePhysics | null {
+    let best: VehiclePhysics | null = null
+    let distance = Infinity
+    for (const listener of listeners) {
+        const d = listener.position.distanceToSquared(vehicle.position)
+        if (d < distance) [best, distance] = [listener, d]
+    }
+    return best
 }
 
 /** The surface most of these wheels are on. */
