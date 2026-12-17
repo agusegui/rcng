@@ -24,7 +24,7 @@ import type { VehicleId, VehicleSpec } from '../data/vehicles'
 import { modeOrder, pixelRatio, tierPixels, tiers, type QualityMode, type QualityTier } from '../render/quality'
 import type { LapPreview } from '../world/maps/laps'
 import { formatTime } from './hud/messages'
-import { skins } from './kit/skins'
+import { skinVars } from './kit/skins'
 import './kit/tokens.css'
 import './builder.css'
 
@@ -289,18 +289,7 @@ export class Builder {
 
     /** The garage wears the car's own pod: its housing, wells, print and lamp. */
     private applySkin(id: VehicleId): void {
-        const { pod, red } = skins[id]
-        const vars: Record<string, string> = {
-            '--sk-housing': pod.housing,
-            '--sk-sheen': pod.sheen,
-            '--sk-well': pod.well,
-            '--sk-lip': pod.lip,
-            '--sk-label': pod.label,
-            '--sk-icon': pod.icon,
-            '--sk-lamp': pod.accent,
-            '--sk-red': red,
-        }
-        for (const [name, value] of Object.entries(vars)) this.root.style.setProperty(name, value)
+        for (const [name, value] of Object.entries(skinVars(id))) this.root.style.setProperty(name, value)
     }
 
     /** Lay the board out at the window's scale: 1×, 1.25×, 1.5× … up to 2×. */

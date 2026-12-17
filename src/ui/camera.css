@@ -1,0 +1,218 @@
+/* The camera panel (CameraPanel): P1's pod housing at the right edge, over the live view it sets.
+   The garage's parts at the HUD's 1:1: a housing with a lit top edge, one well of rows, printed
+   labels and emitted values. Lit means the view in use and the key that leaves (lamp); a row's
+   cells are the world's bone, with a tick where the view ships. */
+
+.cam {
+    --sk-housing: #1f1f1f;
+    --sk-sheen: #ffffff33;
+    --sk-well: #0a0907;
+    --sk-lip: #ffffff12;
+    --sk-label: #8f8f88;
+    --sk-icon: #c9c9c2;
+    --sk-lamp: #ffc23d;
+    --bone: #e9e4d4;
+    --print: 700 10px / 12px var(--font-label);
+    --print-tracking: 0.06em;
+
+    position: fixed;
+    top: 50%;
+    right: 16px;
+    z-index: 3;
+    transform: translateY(-50%);
+    transition: opacity 200ms ease;
+}
+
+.cam.is-hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.cam :where(button) {
+    margin: 0;
+    border: 0;
+    padding: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.cam-housing {
+    box-sizing: border-box;
+    width: 240px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border-radius: 16px;
+    background: var(--sk-housing);
+    box-shadow:
+        inset 0 1px 0 var(--sk-sheen),
+        var(--depth);
+}
+
+.cam-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-left: 2px;
+}
+
+.cam-title,
+.cam-row span,
+.cam-hint,
+.cam-reset {
+    font: var(--print);
+    letter-spacing: var(--print-tracking);
+    text-transform: uppercase;
+    color: var(--sk-label);
+}
+
+/* The view in use: chase or iso (C flips it too) */
+.cam-tabs {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 4px;
+    background: var(--sk-well);
+}
+
+.cam-tab {
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 2px;
+    font: 900 10px / 12px var(--font-lcd);
+    text-transform: uppercase;
+    color: var(--sk-lamp);
+    opacity: 0.4;
+}
+
+.cam-tab.is-active {
+    opacity: 1;
+    background: color-mix(in srgb, var(--sk-lamp) 15%, transparent);
+}
+
+@media (hover: hover) {
+    .cam-tab:not(.is-active):hover {
+        opacity: 0.7;
+    }
+}
+
+.cam-well {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px;
+    border-radius: 6px;
+    background: var(--sk-well);
+    box-shadow: inset 0 -1px 0 var(--sk-lip);
+}
+
+/* A row: its name, the cells to drag along, the value */
+.cam-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 20px;
+}
+
+.cam-row span {
+    flex: 0 0 64px;
+    white-space: nowrap;
+    color: color-mix(in srgb, var(--bone) 55%, transparent);
+}
+
+.cam-row b {
+    flex: 1;
+    text-align: right;
+    font: 900 10px / 12px var(--font-lcd);
+    white-space: nowrap;
+    color: var(--bone);
+}
+
+/* Cells, as the garage's: 4 lit, 2 dark, on a 6 px pitch; the hit area is the row's height */
+.cam-cells {
+    --cell: color-mix(in srgb, var(--bone) 80%, transparent);
+    position: relative;
+    flex: 0 0 88px;
+    height: 20px;
+    cursor: ew-resize;
+    touch-action: none;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--bone) 12%, transparent) 4px, transparent 4px) 0 50% / 6px 6px repeat-x;
+}
+
+.cam-cells em {
+    position: absolute;
+    top: 7px;
+    left: 0;
+    height: 6px;
+    background: linear-gradient(90deg, var(--cell) 4px, transparent 4px) 0 0 / 6px 100% repeat-x;
+}
+
+/* Where the view ships */
+.cam-cells s {
+    position: absolute;
+    top: 4px;
+    width: 1px;
+    height: 12px;
+    margin-left: -1px;
+    background: var(--sk-lamp);
+    opacity: 0.7;
+}
+
+.cam-hint {
+    margin: 0;
+    padding: 0 2px;
+    text-transform: none;
+    letter-spacing: 0.02em;
+}
+
+.cam-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.cam-reset {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 4px;
+}
+
+.cam-reset:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+@media (hover: hover) {
+    .cam-reset:not(:disabled):hover {
+        color: var(--sk-icon);
+    }
+}
+
+/* The way out: the one lit key */
+.cam-done {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 28px;
+    padding: 0 12px 0 6px;
+    border-radius: 8px;
+    background: var(--sk-well);
+    font: 900 14px / 16px var(--font-lcd);
+    text-transform: uppercase;
+    color: var(--sk-lamp);
+}
+
+@media (hover: hover) {
+    .cam-done:hover {
+        text-shadow: 0 0 8px color-mix(in srgb, var(--sk-lamp) 60%, transparent);
+    }
+}
+
+.cam-done:active {
+    transform: translateY(1px);
+}

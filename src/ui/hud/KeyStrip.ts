@@ -25,6 +25,7 @@ const strips: Record<StripKind, [string[], string][]> = {
         [['F', 'E', 'Q'], 'Arms'],
         [['R'], 'Reset'],
         [['C'], 'View'],
+        [['ESC'], 'Camera'],
         [['↵'], 'Start'],
     ],
     'keys-right': [
@@ -44,6 +45,7 @@ const strips: Record<StripKind, [string[], string][]> = {
         [['F', 'E', 'Q'], 'Arms'],
         [['R'], 'Reset'],
         [['C'], 'View'],
+        [['ESC'], 'Camera'],
         [['G'], 'Garage'],
         [['↵'], 'Start'],
     ],

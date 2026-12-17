@@ -25,11 +25,13 @@ import { Physics } from './physics/Physics'
 import { VehiclePhysics, type VehicleControls } from './physics/VehiclePhysics'
 import { bestLap, COOL_DOWN_SPEED, Race, type LapRun } from './race/Race'
 import { Standings } from './race/Standings'
+import { loadViews, saveViews, type DriveView } from './render/cameraViews'
 import { FollowCamera } from './render/FollowCamera'
 import { TIME } from './render/DayCycle'
 import { AutoQuality, pickQuality, quality } from './render/quality'
 import { Stage, type StageView } from './render/Stage'
 import { Builder, engineCategories, type Category, type LapOption } from './ui/Builder'
+import { CameraPanel } from './ui/CameraPanel'
 import { Curtain } from './ui/Curtain'
 import { createDebugPanel } from './ui/Debug'
 import { Hud, type Seat as HudSeat } from './ui/hud/Hud'
@@ -73,11 +75,8 @@ const PROVING_DUMMIES = [
 const CAR_KEY = 'rcng.car'
 /** The road camera the player last picked (C): 'iso' (default) or 'chase'. `?view=` overrides it. */
 const VIEW_KEY = 'rcng.view'
-type DriveView = 'iso' | 'chase'
-/** The isometric view: ~39° down, a 22° lens from ~54 m, so it reads nearly flat. */
-const ISO = { phi: Math.PI * 0.28, radius: 54, fov: 22 }
-/** The chase view's distance, which fog and shadows were tuned for. */
-const CHASE_RADIUS = 13
+/** The view distance fog and shadows were tuned for (the first chase view's): a view further out pushes both back. */
+const TUNED_DISTANCE = 13
 
 type Mode = 'garage' | 'drive'
 
@@ -516,7 +515,8 @@ async function start() {
         showBay(builder.currentCategory)
         p1.run?.setProfile(id)
         race?.reset() // a new car is back on the grid
-        if (mode === 'drive' && world && camera.chase) camera.lookAlong(Math.cos(pose.yaw), -Math.sin(pose.yaw))
+        if (mode === 'drive') camera.lookAlong(Math.cos(pose.yaw), -Math.sin(pose.yaw))
+        if (cameraPanel.isOpen) cameraPanel.open(p1.view, carId) // in the new car's pod
         exposeDev()
     }
 
@@ -552,7 +552,7 @@ async function start() {
     type Pose = { position: THREE.Vector3; yaw: number }
     const placeSeat = (seat: Seat, pose: Pose) => {
         seat.vehicle?.moveTo(pose.position, pose.yaw)
-        if (mode === 'drive' && seat.camera.chase) seat.camera.lookAlong(Math.cos(pose.yaw), -Math.sin(pose.yaw))
+        if (mode === 'drive') seat.camera.lookAlong(Math.cos(pose.yaw), -Math.sin(pose.yaw))
     }
     const place = (pose: Pose) => placeSeat(p1, pose)
     /** A pose on the lap, lifted clear of whatever ground is really there (crests stand above the road line). */
@@ -674,8 +674,8 @@ async function start() {
         place(garagePose())
         stage.setTilt(true)
         const out = { x: Math.cos(paddock.yaw), z: -Math.sin(paddock.yaw) }
-        camera.chase = false
-        camera.iso = null
+        setCameraPanel(false)
+        camera.setRoad(null)
         stage.setViewDistance(0)
         // A front three-quarter view that drifts across the opening, never round the sides
         camera.showroom = { heading: Math.atan2(out.x, out.z) + 0.2, swayRange: 0.38 }
@@ -702,19 +702,21 @@ async function start() {
         const yaw = drivePose().yaw
         return Math.atan2(-Math.cos(yaw), Math.sin(yaw)) - Math.PI / 4
     }
-    /** A seat's road camera (P1's by default). The fog and shadows suit the widest view on screen. */
+    /** Both road views' settings (cameraViews.ts): every seat in a view shares them, and the panel sets them. */
+    const cameraViews = loadViews()
+    /**
+     * A seat's road camera (P1's by default): chase cuts straight in, the iso view swings round to its
+     * angle. On the proving grid the chase view holds its start bearing (no lap to follow round).
+     */
     function applyDriveView(seat: Seat = p1) {
-        const iso = seat.view === 'iso'
-        const cam = seat.camera
-        cam.iso = iso ? { azimuth: isoAzimuth(), ...ISO } : null
-        cam.chase = !iso && !!world
-        if (!iso) {
-            cam.phi = Math.PI * (world ? 0.34 : 0.3)
-            cam.radius = world ? CHASE_RADIUS : 11
-        }
-        const anyIso = seats.some((other) => other.view === 'iso')
-        stage.setViewDistance(anyIso ? ISO.radius - CHASE_RADIUS : 0)
+        seat.camera.setRoad({ kind: seat.view, view: cameraViews[seat.view], azimuth: isoAzimuth(), follow: !!world }, seat.view === 'chase')
+        fitViewDistance()
         stage.setTilt(p1.view === 'iso')
+    }
+    /** The fog and shadows suit the farthest view on screen. */
+    function fitViewDistance() {
+        const far = Math.max(...seats.map((seat) => cameraViews[seat.view].distance))
+        stage.setViewDistance(Math.max(0, far - TUNED_DISTANCE))
     }
     /** C, a pad's stick click: this seat's camera, iso ↔ chase. P1's pick is remembered. */
     function toggleView(seat: Seat) {
@@ -722,8 +724,34 @@ async function start() {
         if (seat === p1) {
             driveView = seat.view
             localStorage.setItem(VIEW_KEY, driveView)
+            if (cameraPanel.isOpen) cameraPanel.show(driveView)
         }
+        // Chase starts out behind the car, wherever it's pointing
+        const car = seat.vehicle
+        if (car) seat.camera.lookAlong(car.forward.x, car.forward.z)
         applyDriveView(seat)
+    }
+
+    // ------------------------------------------------------------------ camera panel
+
+    /** A road view's settings changed (the panel, a drag in it, the wheel): remember them, and show them. */
+    const viewsChanged = () => {
+        saveViews(cameraViews)
+        if (mode === 'drive') fitViewDistance()
+        if (cameraPanel.isOpen) cameraPanel.show(p1.view)
+    }
+    /** Esc on the road: P1 sets the view by orbiting it. The race doesn't stop, and the car still drives. */
+    const cameraPanel = new CameraPanel(document.body, cameraViews, {
+        change: viewsChanged,
+        pick: (kind) => p1.view !== kind && toggleView(p1),
+        close: () => setCameraPanel(false),
+    })
+    camera.onChange = viewsChanged
+    function setCameraPanel(open: boolean) {
+        open &&= mode === 'drive'
+        camera.editing = open
+        if (open) cameraPanel.open(p1.view, carId)
+        else cameraPanel.close()
     }
 
     // ------------------------------------------------------------------ split screen
@@ -733,7 +761,7 @@ async function start() {
     function updateViews() {
         autoQuality.settle() // more views or fewer: a new load, and new shaders for a moment
         const split = mode === 'drive' && seats.length > 1
-        views = split ? seats.map((seat) => ({ camera: seat.camera.camera, rect: { x: 0, y: 0, w: 1, h: 1 }, focus: seat.camera.focusPoint, tilt: seat.view === 'iso' })) : []
+        views = split ? seats.map((seat) => ({ camera: seat.camera.camera, rect: { x: 0, y: 0, w: 1, h: 1 }, focus: seat.camera.focusPoint, reach: seat.camera.reach, tilt: seat.view === 'iso' })) : []
         refreshViews()
         stage.setViews(split ? views : null)
         if (!split) for (const seat of seats) seat.camera.lens = 1
@@ -998,6 +1026,7 @@ async function start() {
         if (name === 'mute') return hud.notice(combat.sfx.toggleMute() ? 'SOUND OFF' : 'SOUND ON')
         if (name === 'voices') return hud.notice(combat.sfx.toggleVoices() ? 'VOICES ON' : 'VOICES OFF')
         if (name === 'music') return hud.notice(music.toggle() ? 'MUSIC ON' : 'MUSIC OFF')
+        if (name === 'settings') return setCameraPanel(!cameraPanel.isOpen)
         if (name === 'time') return void hud.notice(stage.cycle ? stage.cycle.nextMode() : TIME ? 'TIME: FIXED HERE' : 'TIME: OFF')
         if (name === 'jump') return vehicle.upsideDownRatio > 0.3 ? vehicle.unflip() : void vehicle.jump()
 
@@ -1180,7 +1209,7 @@ async function start() {
             cam.boost = mode === 'drive' ? seat.vehicle.boostLevel : 0
             cam.update(seat === p1 ? cameraTarget(ticker.delta) : seat.vehicle.position, ticker.delta, seat.travel)
         }
-        stage.followShadow(mode === 'drive' ? camera.focusPoint : vehicle.position)
+        stage.followShadow(mode === 'drive' ? camera.focusPoint : vehicle.position, stage.camera, mode === 'drive' ? camera.reach : undefined)
     })
     ticker.on(Phase.ui, () => {
         if (mode === 'garage') showSeats()

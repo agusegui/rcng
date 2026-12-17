@@ -15,6 +15,13 @@ const { uniform } = THREE.TSL
 const SOFT_SHADOW = lookPart('softshadow') ? 3 : 0
 const shadowRadius = (size: number) => (SOFT_SHADOW ? (SOFT_SHADOW * size) / 2048 : 1)
 
+/** Which way a view looks along the ground, and how far behind its focus the ground on screen starts (m). */
+export interface ViewReach {
+    heading: THREE.Vector3
+    /** Infinity: the ground on screen is all round the focus (the isometric view, the paddock). */
+    behind: number
+}
+
 /**
  * A split-screen view: a camera drawn into a rectangle of the canvas (CSS pixels from the top
  * left), with the shadows and the look's focus on its own car.
@@ -24,6 +31,8 @@ export interface StageView {
     rect: { x: number; y: number; w: number; h: number }
     /** Where the view's shadows and depth of field centre: what its camera follows. */
     focus: THREE.Vector3
+    /** Its reach along the ground: the shadows lean ahead to cover it. */
+    reach?: ViewReach
     /** Tilt-shift, under the look (the isometric view). */
     tilt: boolean
 }
@@ -43,6 +52,8 @@ export class Stage implements CycleHost {
     private viewExtra = 0
     /** Direction from the car to the sun (shadow frustum follows the car). */
     private readonly sunOffset = new THREE.Vector3(12, 24, 8)
+    /** What the view follows: the look's focus (the sun's shadow box may lean ahead of it). */
+    private readonly focus = new THREE.Vector3()
     private sky: THREE.Mesh | null = null
     /** Each dome vertex's height (0 horizon → 1 zenith), to repaint its gradient. */
     private skyHeights: Float32Array | null = null
@@ -251,10 +262,19 @@ export class Stage implements CycleHost {
         if (o.bloom !== want.bloom || o.tilt !== want.tilt || o.ao !== want.ao) look.set(want)
     }
 
-    /** Keep the shadow frustum centered on the car instead of the whole map. */
-    followShadow(target: THREE.Vector3, camera: THREE.Camera = this.camera): void {
-        this.sun.target.position.copy(target)
-        this.sun.position.copy(target).add(this.sunOffset)
+    /**
+     * Keep the shadow frustum on the car instead of the whole map. A view that looks out ahead of
+     * it (`reach`: chase) gets the frustum leaned forward, from just behind the ground on screen
+     * out along the road, so what's coming has its shadow before it's close.
+     */
+    followShadow(target: THREE.Vector3, camera: THREE.Camera = this.camera, reach?: ViewReach): void {
+        this.focus.copy(target)
+        const centre = this.sun.target.position.copy(target)
+        if (reach && Number.isFinite(reach.behind)) {
+            const half = this.sun.shadow.camera.right
+            centre.addScaledVector(reach.heading, Math.min(half - 4, Math.max(0, half - 2 - reach.behind)))
+        }
+        this.sun.position.copy(centre).add(this.sunOffset)
         this.sky?.position.copy(camera.position)
     }
 
@@ -315,7 +335,7 @@ export class Stage implements CycleHost {
     render(): void {
         this.cycle?.update()
         if (this.views) return this.renderViews(this.views)
-        if (this.look) return this.look.render(this.sun.target.position)
+        if (this.look) return this.look.render(this.focus)
         this.renderer.render(this.scene, this.camera)
     }
 
@@ -344,7 +364,7 @@ export class Stage implements CycleHost {
             }
             renderer.setViewport(x, y, w, h)
             renderer.setScissor(x, y, w, h)
-            this.followShadow(view.focus, camera)
+            this.followShadow(view.focus, camera, view.reach)
             camera.updateMatrixWorld()
             this.onView?.(camera)
             const look = this.lookFor(camera)

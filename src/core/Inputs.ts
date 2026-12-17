@@ -40,6 +40,7 @@ export type ActionName =
     | 'time'
     | 'accept'
     | 'players'
+    | 'settings'
 
 /** What the driver last touched. The HUD draws its key caps, or the pad's own buttons. */
 export type Device = 'keys' | 'xbox' | 'playstation'
@@ -94,6 +95,8 @@ const bindings: Record<ActionName, Binding> = {
     accept: { keys: [], buttons: [0] },
     // The paddock's split screen: P adds (or drops) a second driver on the keyboard's right half
     players: { keys: ['KeyP'] },
+    // The camera panel on the road (CameraPanel): orbit the live view to set it
+    settings: { keys: ['Escape'] },
 }
 
 /** Which keys a seat reads: the whole keyboard, one half of it (two on one keyboard), or none. */

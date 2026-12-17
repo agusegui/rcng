@@ -141,6 +141,21 @@ export const sharedSkin: Skin = {
 }
 
 /** Player colours: the number is always shown with the colour. Dark text on P4's yellow. */
+/** A car's pod as the garage's CSS variables (--sk-*): its housing, wells, print and lamp. */
+export function skinVars(id: VehicleId): Record<string, string> {
+    const { pod, red } = skins[id]
+    return {
+        '--sk-housing': pod.housing,
+        '--sk-sheen': pod.sheen,
+        '--sk-well': pod.well,
+        '--sk-lip': pod.lip,
+        '--sk-label': pod.label,
+        '--sk-icon': pod.icon,
+        '--sk-lamp': pod.accent,
+        '--sk-red': red,
+    }
+}
+
 export const playerColors = ['#E0241B', '#3B6FF0', '#1FA85A', '#F2B705'] as const
 /** The same, printed on a black gauge face (the pod's P1 under the drum). */
 export const playerInks = ['#FF4A3D', '#5B8CFF', '#3FD07A', '#D9A200'] as const
