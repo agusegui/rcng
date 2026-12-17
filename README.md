@@ -294,7 +294,17 @@ Slice 12 keeps the low-poly shapes and works on the ground, the light and the ai
 - **Dust** (`Dust.ts`): one pool of instanced puffs is thrown up by wheels on loose ground, lit by the sun, the sky and the lamps, with soft edges against the depth. Each puff adds to a haze grid that drifts with the wind and settles over about 30 s. The fog reads that haze along the view ray, so a pack ahead hides the road. Its cap of 0.8 keeps the ground showing. The same pool throws spray and foam in the ford and mud flecks.
 - **Post** (`Look.ts`): one scene pass, then bloom (only what's brighter than white), a tilt-shift in the isometric view and the paddock, a colour grade and FXAA. Contact shadows (GTAO) cost the most, so they wait for `?ao`. From the console: `rcng.stage.look.set({ bloom: false })`.
 
-**Cost.** Measured on the development Mac with the canvas at 8.9 MP, at the start grid with four cars at night, the look takes about 2.5–3 ms of GPU a frame, and `?classic` about 4.5–5 ms. The classic look pays for 4× MSAA over the whole canvas; the look draws without it and smooths edges with FXAA. Each car's lamp costs about 0.17 ms at that size, and dust hanging in the air about 0.35 ms. The puffs and beams are within noise. On the CPU, the dust takes 0.1–0.3 ms a frame.
+**Cost.** Timed on the development Mac at the start grid with four cars: frame times at 37 MP, where the GPU is the limit, divided per megapixel.
+
+| | ms per MP | 1080p | 5K (8.9 MP) |
+|---|---|---|---|
+| `?classic` | 0.37 | 0.8 ms | 3.3 ms |
+| the look, by day | 1.04 | 2.1 ms | 9.2 ms |
+| the look, at night | about 1.4 | 2.9 ms | 12.5 ms |
+
+The parts, in ms per MP: the lamps, while lit, about 0.3; ground and trails 0.19; tilt-shift 0.19; bloom 0.05; dust about 0.04 where it hangs. On the CPU the dust takes 0.1–0.3 ms a frame. A lamp is one of the scene's lights only while it is lit, because a light at zero still costs every lit pixel. Joining or leaving rebuilds the lit materials, one frame of about 80 ms at dusk and dawn.
+
+`?look=0` alone costs more, not less, about 2.5 ms per MP: without the post, the scene draws with 4× MSAA under the dust's haze and the lamps. `?classic` is the light fallback.
 
 The day cycle, the tyre marks and the shore waves follow ideas from [folio-2025](https://github.com/brunosimon/folio-2025) (credited in `THIRD_PARTY_NOTICES.md`); the code is our own.
 

@@ -68,11 +68,8 @@ export function clockPhase(date = new Date()): number {
 
 const dark = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null
 
-/**
- * How dark it is (0 day → 1 night) and how bright the night lamps are, for anything that reacts;
- * `turning` is whether a cycle runs at all (a fixed sky never needs the lamps).
- */
-export const daylight = { night: 0, lamps: 0, turning: false }
+/** How dark it is (0 day → 1 night) and how bright the night lamps are, for anything that reacts. */
+export const daylight = { night: 0, lamps: 0 }
 /** The sky's colour where water reflects it (waterLook), kept in step with the cycle. */
 export const skyTint = uniform(new THREE.Color('#dfe8ec'))
 
@@ -149,7 +146,6 @@ export class DayCycle {
         environment: EnvironmentDef,
         param: string,
     ) {
-        daylight.turning = true
         this.fogBase = { near: environment.fog.near, far: environment.fog.far }
         const d = new THREE.Vector3().fromArray(environment.sun.direction).normalize()
         const dayAzimuth = Math.atan2(d.z, d.x)
@@ -423,7 +419,6 @@ export class DayCycle {
     }
 
     dispose(): void {
-        daylight.turning = false
         daylight.night = daylight.lamps = 0
         dark?.removeEventListener('change', this.onScheme)
         for (const mesh of [this.stars, this.moon, this.sunDisc]) {

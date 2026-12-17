@@ -60,15 +60,17 @@ export class Stage implements CycleHost {
 
     static async create(container: HTMLElement): Promise<Stage> {
         // ?gpu: GPU timestamps (renderer.resolveTimestampsAsync), for the look bench; ?webgl: the
-        // WebGL 2 backend a browser without WebGPU gets, to check it
-        const renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance', trackTimestamp: optIn('gpu'), forceWebGL: optIn('webgl') })
+        // WebGL 2 backend a browser without WebGPU gets, to check it. Under the look the scene pass
+        // has no MSAA (FXAA does the edges), so the canvas needs none either
+        const look = lookPart('look')
+        const renderer = new THREE.WebGPURenderer({ antialias: !look, powerPreference: 'high-performance', trackTimestamp: optIn('gpu'), forceWebGL: optIn('webgl') })
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
         renderer.shadowMap.enabled = true
         renderer.shadowMap.type = THREE.PCFSoftShadowMap
         renderer.toneMapping = THREE.NeutralToneMapping
         await renderer.init()
         const stage = new Stage(renderer, container)
-        if (lookPart('look')) stage.look = new Look(renderer, stage.scene, stage.camera)
+        if (look) stage.look = new Look(renderer, stage.scene, stage.camera)
         return stage
     }
 

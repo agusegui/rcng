@@ -132,11 +132,11 @@ export class CarLamps implements Lamp {
         glow.value = lamps
         this.strength = lamps
         this.light.intensity = lamps * LIGHT
-        // Under a fixed sky the lamp stays out of the scene's lights (a light at 0 still costs every
-        // lit pixel). Where the day turns it stays in, dark or not: adding it at dusk would rebuild
-        // every lit material mid-race
-        this.light.visible = daylight.turning
         const on = lamps > 0.02
+        // The lamp is one of the scene's lights only while lit: at 0 it would still cost every lit
+        // pixel (four cars, ~0.2 ms per megapixel). Joining or leaving rebuilds the lit materials, one
+        // frame of ~80 ms, at dusk and dawn (or H) only
+        this.light.visible = on
         this.beam.visible = on
         for (const sprite of [...this.heads, ...this.tails]) sprite.visible = on
         const q = this.root.quaternion
