@@ -8,6 +8,14 @@ import { pixelRatio, quality, type QualityTier } from './quality'
 const { uniform } = THREE.TSL
 
 /**
+ * The sun shadow's soft edge: PCF's five samples spread this many texels of a 2K map wide (a
+ * hazy desert day, not a hard noon). Scaled with the map, so a tier changes the shadow's detail,
+ * not its softness. ?classic or ?softshadow=0: the old hard edge, one texel at any size.
+ */
+const SOFT_SHADOW = lookPart('softshadow') ? 3 : 0
+const shadowRadius = (size: number) => (SOFT_SHADOW ? (SOFT_SHADOW * size) / 2048 : 1)
+
+/**
  * A split-screen view: a camera drawn into a rectangle of the canvas (CSS pixels from the top
  * left), with the shadows and the look's focus on its own car.
  */
@@ -69,6 +77,7 @@ export class Stage implements CycleHost {
         this.sun.position.set(12, 24, 8)
         this.sun.castShadow = true
         this.sun.shadow.mapSize.set(this.tier.shadowMap, this.tier.shadowMap)
+        this.sun.shadow.radius = shadowRadius(this.tier.shadowMap)
         this.sun.shadow.bias = -0.0004
         this.sun.shadow.normalBias = 0.02
         const shadowCamera = this.sun.shadow.camera
@@ -90,7 +99,7 @@ export class Stage implements CycleHost {
         const renderer = new THREE.WebGPURenderer({ antialias: !look, powerPreference: 'high-performance', trackTimestamp: optIn('gpu'), forceWebGL: optIn('webgl') })
         renderer.setPixelRatio(pixelRatio(quality.tier, window.innerWidth, window.innerHeight))
         renderer.shadowMap.enabled = true
-        renderer.shadowMap.type = THREE.PCFSoftShadowMap
+        renderer.shadowMap.type = THREE.PCFShadowMap // five rotated samples, `shadow.radius` texels wide (three's WebGPU has no PCFSoft)
         renderer.toneMapping = THREE.NeutralToneMapping
         await renderer.init()
         const stage = new Stage(renderer, container)
@@ -225,6 +234,7 @@ export class Stage implements CycleHost {
     setQuality(tier: QualityTier): void {
         this.tier = tier
         this.sun.shadow.mapSize.set(tier.shadowMap, tier.shadowMap) // the shadow node resizes its map
+        this.sun.shadow.radius = shadowRadius(tier.shadowMap)
         this.resize()
         this.applyPost()
     }

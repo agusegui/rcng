@@ -72,7 +72,7 @@ pnpm dev            # http://localhost:5173   (?debug tweak panel, ?map=mars|moo
                     #  ?view=chase|iso road camera, ?fps frame stats, ?ui=kit the HUD kit on a bench,
                     #  ?classic the look before slice 12, ?time=day|dusk|night|dawn|clock|cycle, ?ao contact shadows,
                     #  ?quality=auto|low|medium|high|ultra a quality tier without saving it,
-                    #  ?ground=0 ?trail=0 ?dust=0 ?look=0 one part of the look off, ?webgl the WebGL 2 fallback,
+                    #  ?ground=0 ?trail=0 ?dust=0 ?softshadow=0 ?look=0 one part of the look off, ?webgl the WebGL 2 fallback,
                     #  ?players=2|3|4 split screen: P2 on the arrows, P3 and P4 on pads 1 and 2)
 pnpm build          # typecheck + production build
 pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
@@ -299,7 +299,7 @@ M mutes all of it.
 
 ## The look
 
-Slice 12 keeps the low-poly shapes and works on the ground, the light and the air, so the world reads as one place. Each part has its own switch in the address (`src/core/flags.ts`). All are on by default; `?classic` turns them all off, `?ground=0` (or `trail`, `relief`, `dust`, `look`, `time`) turns one off, and under `?classic` a bare `?trail` (and so on) turns one back on.
+Slice 12 keeps the low-poly shapes and works on the ground, the light and the air, so the world reads as one place. Each part has its own switch in the address (`src/core/flags.ts`). All are on by default; `?classic` turns them all off, `?ground=0` (or `trail`, `relief`, `dust`, `softshadow`, `look`, `time`) turns one off, and under `?classic` a bare `?trail` (and so on) turns one back on.
 
 - **Ground** (`groundLook.ts`, `groundNoise.ts`): the terrain is a smooth mesh with procedural detail. A noise texture baked once at load is 14–21× cheaper than computing noise per pixel. Sand gets wind ripples, dirt pebbles and grit, and cloud shadows drift over everything. Banks near water darken and shine where the waves reach.
 - **Trails** (`trail.ts`, `relief.ts`, `TrackMarks.ts`): off the tarmac the road is drawn as a mark on the terrain. Its colour blends into the ground's under it, its edges wander, and its wheel lines sit on ruts. The relief is physics too. Each wheel's mount drops by the height under it, the slope pushes the wheel, and the road's rise is added to the damper (Rapier's damper only sees the chassis). Tyre marks go into one texture laid along the lap. Islands (`TrackDef.islands`) put a cactus or an outcrop in the trail, and rivals pass them on the roomier side. Kickers on natural ground are earth mounds; tarmac keeps the built ramp.
@@ -307,6 +307,7 @@ Slice 12 keeps the low-poly shapes and works on the ground, the light and the ai
 - **Day and night** (`DayCycle.ts`): keyframed palettes for the sun, the sky's fill, the fog and the sky dome, blended as the day turns. With no `?time` it follows the system's light or dark mode and turns through dusk or dawn when that flips. `?time=clock` follows the local hour, and `?time=day|dusk|night|dawn`, a number (0–1) or `cycle[:seconds]` hold or run it. The light never goes out: at night a high blue moon, stars, the fog pulled in, and glowing marker caps. A world whose sky paints its own sun and moons keeps its light (`environment.cycle: false`: Mars, the Moon).
 - **Headlights** (`CarLamps.ts`): every car gets a spot lamp, lenses and a soft beam that the air shows only as much as it is thick.
 - **Dust** (`Dust.ts`): one pool of instanced puffs is thrown up by wheels on loose ground, lit by the sun, the sky and the lamps, with soft edges against the depth. Each puff adds to a haze grid that drifts with the wind and settles over about 30 s. The fog reads that haze along the view ray, so a pack ahead hides the road. Its cap of 0.8 keeps the ground showing. The same pool throws spray and foam in the ford and mud flecks.
+- **Shadows** (`Stage.ts`): the sun's shadow has a soft edge, a hazy day rather than a hard noon. PCF's five samples spread three texels of a 2K map wide, scaled with the map so every tier's edge is as soft. Against the old one-texel edge it costs nothing measurable. The shadow itself costs about 0.1 ms per MP, and every caster is drawn a second time into it: about 220 more draw calls at the start grid.
 - **Post** (`Look.ts`): one scene pass, then bloom (only what's brighter than white), a tilt-shift in the isometric view and the paddock, a colour grade and FXAA. Contact shadows (GTAO) cost the most, so only Ultra (or `?ao`) has them. From the console: `rcng.stage.look.set({ bloom: false })`.
 
 **Cost.** Timed on the development Mac at the start grid with four cars: frame times at 37 MP, where the GPU is the limit, divided per megapixel.
@@ -330,7 +331,7 @@ The parts, in ms per MP: the lamps, while lit, about 0.3; ground and trails 0.19
 | High | the screen's own, up to 2× | + tilt-shift | every car's | 2K | all | 1.45 |
 | Ultra | as High | + contact shadows | every car's | 4K | all | 2.70 |
 
-Timed like the table above, with the race paused, at 34 MP. Ultra's extra cost is all contact shadows; the 4K sun shadow costs nothing measurable here. The cards' meters are these costs times the pixels each tier draws on your screen, and the sheet shows the frame rate while QUALITY is open. A canvas is never drawn wider or taller than 8192 px, the largest texture every GPU takes.
+Timed like the table above, with the race paused, at 34 MP. Ultra's extra cost is all contact shadows; the 4K sun shadow costs nothing measurable here. The shadow's edge is as soft on every tier: a bigger map keeps smaller shapes in it. The cards' meters are these costs times the pixels each tier draws on your screen, and the sheet shows the frame rate while QUALITY is open. A canvas is never drawn wider or taller than 8192 px, the largest texture every GPU takes.
 
 **Auto** is the default. It starts at High (or where it last settled) and steps down a tier when most frames take longer than 27 ms (about 30 fps or less) for 4 s running; the pod says so. A single hitch never moves it. It never steps up by itself and never picks Ultra: picking Auto again starts it over from High.
 
