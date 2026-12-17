@@ -612,7 +612,8 @@ async function start() {
         if (name === 'nextTire') return setBuild({ tire: tireOrder[(tireOrder.indexOf(build.tire) + 1) % tireOrder.length] })
         if (name === 'previousTire') return setBuild({ tire: tireOrder[(tireOrder.indexOf(build.tire) - 1 + tireOrder.length) % tireOrder.length] })
         if (name === 'respawn') return respawn()
-        if (name === 'mute') return void combat.sfx.toggleMute()
+        if (name === 'mute') return hud.notice(combat.sfx.toggleMute() ? 'SOUND OFF' : 'SOUND ON')
+        if (name === 'voices') return hud.notice(combat.sfx.toggleVoices() ? 'VOICES ON' : 'VOICES OFF')
         if (name === 'jump') return vehicle.upsideDownRatio > 0.3 ? vehicle.unflip() : void vehicle.jump()
 
         if (mode === 'garage') {

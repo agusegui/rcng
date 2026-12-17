@@ -1,5 +1,6 @@
 // The fight's sounds, synthesised with WebAudio (no files): filtered noise bursts for the guns,
-// a hiss for rockets, a low thump and rumble for blasts. Quiet by default; M mutes (remembered).
+// a hiss for rockets, a low thump and rumble for blasts. Quiet by default; M mutes everything and
+// N just the voice reactions (both remembered).
 // Audio starts on the first key or click (browsers keep it locked until then). The cars' own
 // voices (engines, whines, tyres) run on the same master: audio/CarAudio.ts. Voice reactions to
 // the fight (data/reactions.ts) play clips from the voice pack.
@@ -9,6 +10,7 @@ import { moments, voice, type MomentId } from '../data/reactions'
 import type { SurfaceId } from '../data/surfaces'
 
 const MUTE_KEY = 'rcng.mute'
+const VOICES_KEY = 'rcng.voices'
 /** Voice clips, audio/voice/<pack>/<moment>/*: found at build time (and as they're added, in dev). */
 const clipUrls = import.meta.glob<string>('../audio/voice/*/*/*.{mp3,ogg,wav,m4a}', { query: '?url', import: 'default', eager: true })
 /** The voice pack: ?voices=safe, else the default (data/reactions.ts). */
@@ -29,6 +31,8 @@ export class Sfx {
     /** The room and echoes the reactions play in (made with the audio). */
     private space: VoiceSpace | null = null
     muted = localStorage.getItem(MUTE_KEY) === '1' || new URLSearchParams(location.search).has('mute')
+    /** The voice reactions on (N): off leaves the engines and the fight's sounds playing. */
+    voices = localStorage.getItem(VOICES_KEY) !== 'off'
 
     constructor() {
         const unlock = () => {
@@ -65,6 +69,17 @@ export class Sfx {
         localStorage.setItem(MUTE_KEY, this.muted ? '1' : '0')
         if (this.master && this.context) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.32, this.context.currentTime, 0.02)
         return this.muted
+    }
+
+    /** N: the voice reactions on or off. Off cuts the one playing. */
+    toggleVoices(): boolean {
+        this.voices = !this.voices
+        localStorage.setItem(VOICES_KEY, this.voices ? 'on' : 'off')
+        if (!this.voices) {
+            this.speaking?.source.stop()
+            this.speaking = null
+        }
+        return this.voices
     }
 
     /** Filtered noise with an attack/decay envelope; `sweep` slides the filter to that frequency. */
@@ -204,7 +219,7 @@ export class Sfx {
      */
     react(id: MomentId): void {
         const pool = this.clips.get(id)
-        if (!this.space || this.muted || !pool?.length) return
+        if (!this.space || this.muted || !this.voices || !pool?.length) return
         const priority = moments[id].priority
         if (this.speaking && this.speaking.priority >= priority) return
         this.speaking?.source.stop()

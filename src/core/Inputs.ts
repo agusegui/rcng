@@ -31,6 +31,7 @@ export type ActionName =
     | 'fireRockets'
     | 'dropBomb'
     | 'mute'
+    | 'voices'
     | 'accept'
 
 /** What the driver last touched. The HUD draws its key caps, or the pad's own buttons. */
@@ -77,6 +78,7 @@ const bindings: Record<ActionName, Binding> = {
     fireRockets: { keys: ['KeyE', 'KeyK'], buttons: [5] },
     dropBomb: { keys: ['KeyQ', 'KeyL'], buttons: [4] },
     mute: { keys: ['KeyM'] },
+    voices: { keys: ['KeyN'] },
     // ✕ / A: the paddock's go (it's the gun on the road). Enter already does this on keys.
     accept: { keys: [], buttons: [0] },
 }
