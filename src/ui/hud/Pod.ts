@@ -11,68 +11,65 @@
 //                   HULL [▮▮▮▮▮▮▮▯▯▯]
 //
 // The Wedge swaps both eyes for 92 x 88 pixel screens in a squared housing.
+//
+// The pod is a housing with three slots: the two eyes and the middle. What fills them is a
+// layout of modules (podModules.ts); `raceLayout` is today's, in every mode.
 
 import type { Corner } from '../../race/PaceNotes'
 import type { VehicleId } from '../../data/vehicles'
-import { Cells } from '../kit/Cells'
-import { CountWindow } from '../kit/CountWindow'
-import { armIcon, type ArmIcon } from '../kit/icons'
-import { ModeSwitch } from '../kit/ModeSwitch'
-import { PixelTach } from '../kit/Pixels'
-import { podHousing, well } from '../kit/shell'
-import { playerColors, playerInks, podInk, skins, type PodSkin } from '../kit/skins'
-import { el, Sheet } from '../kit/svg'
-import { Live, shown, text } from '../kit/type'
-import { Tach } from '../kit/Tach'
-import { ordinal, type Message } from './messages'
-import { NavEye, NavScreen, type NavPath, type NavView } from './Nav'
+import { podHousing } from '../kit/shell'
+import { playerColors, playerInks, skins, type PodSkin } from '../kit/skins'
+import { Sheet } from '../kit/svg'
+import type { Message } from './messages'
+import { arrange, type Layout, type Slot } from './modules'
+import type { NavPath } from './Nav'
+import { ArmsModule, HullModule, LcdModule, NavModule, SwitchModule, TachModule, type PodModule, type PodRace, type PodRoute } from './podModules'
 import type { DriverSignals } from './signals'
 
-export const POD = { w: 420, h: 112 }
-/** The four rows down the middle: the switch, the arms, the hull. */
-const ROWS = [12, 36, 60, 84]
-const ICONS: ArmIcon[] = ['gun', 'rockets', 'bombs', 'spare']
+export type { PodRace }
 
-/** The race as the pod shows it. */
-export interface PodRace {
-    /** Running order, or null where there's no race (the proving grid). */
-    position: number | null
-    of: number
-    /** Laps in the race, laps done, and how far into the current one (0..1). */
-    laps: number
-    lapsDone: number
-    lapShare: number
-    /** Metres from the start line; null off the lap. */
-    distance: number | null
+export const POD = { w: 420, h: 112 }
+
+/** The pod's slots: an eye (D96) either side, and the middle's columns (rows 4 px apart). */
+export const POD_SLOTS = {
+    left: { x: 8, y: 8, w: 96, h: 96 },
+    middle: { x: 116, y: 12, w: 188, h: 88, gap: { row: 4, column: 12 } },
+    right: { x: 316, y: 8, w: 96, h: 96 },
+} satisfies Record<string, Slot>
+
+export type PodSlot = keyof typeof POD_SLOTS
+export type PodModuleId = 'tach' | 'switch' | 'lcd' | 'hull' | 'arms' | 'nav'
+export type PodLayout = Layout<PodSlot, PodModuleId>
+
+/** The race pod, in every mode and seat count. */
+export const raceLayout: PodLayout = {
+    left: 'tach',
+    middle: ['switch', 'lcd', 'hull', '|', 'arms'],
+    right: 'nav',
 }
 
 export class Pod {
     readonly el: HTMLDivElement
     private readonly sheet = new Sheet(POD.w, POD.h, 'pod-face')
+    private readonly modules = {
+        tach: new TachModule(),
+        switch: new SwitchModule(),
+        lcd: new LcdModule(),
+        hull: new HullModule(),
+        arms: new ArmsModule(),
+        nav: new NavModule(),
+    } satisfies Record<PodModuleId, PodModule>
+    /** The modules the layout drew, in drawing order. */
+    private placed: PodModule[] = []
     private config = ''
     private pod!: PodSkin
-    private top = 7000
-    private tach: Tach | null = null
-    private pixels: PixelTach | null = null
-    private nav!: NavView
-    private mode!: ModeSwitch
-    private hull!: Cells
-    private arms: CountWindow[] = []
-    private lcd!: {
-        position: Live
-        of: Live
-        line: Live
-        inverse: Live
-        band: SVGRectElement
-        lights: SVGRectElement[]
-    }
-    private route: { path: NavPath | null; corners: readonly Corner[]; laps: number } = { path: null, corners: [], laps: 3 }
-    private rpm = 0
-    private heading = { x: 0, z: 1 }
-    private digitsAt = -1
+    private route: PodRoute = { path: null, corners: [], laps: 3 }
     private alarmUntil = 0
 
-    constructor(parent: HTMLElement) {
+    constructor(
+        parent: HTMLElement,
+        private readonly layout: PodLayout = raceLayout,
+    ) {
         this.el = document.createElement('div')
         this.el.className = 'pod'
         this.el.appendChild(this.sheet.svg)
@@ -91,7 +88,7 @@ export class Pod {
     /** The lap the nav reads, its pace notes, and the race's length in laps. */
     setPath(path: NavPath | null, corners: readonly Corner[], laps: number): void {
         this.route = { path, corners, laps }
-        this.nav?.setPath(path, corners, laps)
+        if (this.placed.includes(this.modules.nav)) this.modules.nav.setPath(this.route)
     }
 
     /** An empty tank was pressed: the boost channel flashes red. */
@@ -108,122 +105,20 @@ export class Pod {
         this.el.style.borderRadius = pod.form === 'pixel' ? '16px' : `${POD.h / 2}px`
         podHousing(root, POD.w, POD.h, pod, color)
 
-        // Left eye: the tach (its scale runs past the redline to the next whole thousand)
-        this.top = Math.ceil((redline + 600) / 1000) * 1000
-        this.tach = null
-        this.pixels = null
-        if (pod.form === 'pixel') this.pixels = new PixelTach(root, 12, 12, this.top, redline, pod, mark, charges)
-        else this.tach = new Tach(sheet, root, 56, 56, this.top, redline, pod, mark, charges)
-
-        // Drive mode
-        text(root, 116, 23.5, 10, 'DRIVE', { face: 'label', fill: pod.label, tracking: 0.6 })
-        this.mode = new ModeSwitch(root, 152, ROWS[0], ['2H', '4L'], pod)
-
-        // The LCD: running order over the message line
-        well(root, 116, 32, 128, 48, 6, pod)
-        const ink = pod.accent
-        this.lcd = {
-            position: new Live(text(root, 124, 54, 16, '', { face: 'lcd', fill: ink })),
-            of: new Live(text(root, 158, 54, 9, '', { face: 'lcd', fill: ink, opacity: 0.5 })),
-            band: el('rect', { x: 120, y: 63, width: 120, height: 12, rx: 3, fill: podInk.alert }, root),
-            line: new Live(text(root, 124, 71, 9, '', { face: 'lcd', fill: ink })),
-            inverse: new Live(text(root, 180, 72, 9, '', { face: 'lcd', fill: podInk.alertInk, anchor: 'middle', tracking: 1 })),
-            // The start lights: three 7 px squares centred on the message line
-            lights: [164.5, 176.5, 188.5].map((x) => el('rect', { x, y: 65.5, width: 7, height: 7, rx: 1, fill: 'none', stroke: ink, 'stroke-opacity': 0.4 }, root)),
+        const face = { sheet, pod, color, mark, redline, charges, route: this.route }
+        this.placed = []
+        for (const slot of Object.keys(POD_SLOTS) as PodSlot[]) {
+            const fill = this.layout[slot]
+            if (!fill) continue
+            for (const { id, x, y } of arrange(POD_SLOTS[slot], fill, (id) => this.modules[id].size)) {
+                this.modules[id].draw(face, { parent: root, x, y })
+                this.placed.push(this.modules[id])
+            }
         }
-        el('path', { d: 'M124 59.5H236', stroke: ink, 'stroke-opacity': 0.2, 'stroke-dasharray': '2 2' }, root)
-        shown(this.lcd.band, false)
-        this.lcd.lights.forEach((square) => shown(square, false))
-
-        // Hull
-        text(root, 116, 95.5, 10, 'HULL', { face: 'label', fill: pod.label, tracking: 0.6 })
-        this.hull = new Cells(root, 152, ROWS[3], 10, pod)
-
-        // Arms: an icon, then the count window
-        this.arms = ROWS.map((y, i) => {
-            armIcon(root, ICONS[i], 256, y + 2, pod.icon, pod.housing)
-            return new CountWindow(root, 276, y, pod)
-        })
-
-        // Right eye: the nav
-        this.nav = pod.form === 'pixel' ? new NavScreen(sheet, root, 316, 12, pod, color, this.route.laps) : new NavEye(sheet, root, 364, 56, pod, color)
-        this.nav.setPath(this.route.path, this.route.corners, this.route.laps)
-        this.digitsAt = -1
     }
 
     update(signals: DriverSignals, race: PodRace, message: Message | null, time: number, dt: number): void {
-        const pod = this.pod
-        // The needle has a little mass: it follows the revs, it doesn't teleport
-        this.rpm += (signals.rpm - this.rpm) * (1 - Math.exp(-dt * 22))
-        const digits = time - this.digitsAt >= 0.1 || this.digitsAt < 0
-        if (digits) this.digitsAt = time
-        const speed = Math.min(999, Math.round(signals.speed))
-
-        // Boost: charges ready, then the one burning (draining) or coming back (dim)
-        const burning = signals.burn > 0
-        const partial = burning ? signals.burn : signals.regen
-        if (this.tach) {
-            this.tach.set(this.rpm)
-            if (digits) this.tach.setDrum(String(speed).padStart(3, '0'))
-            this.tach.eye.ring.set(signals.charges, partial, !burning)
-            this.tach.eye.ring.alarm(time < this.alarmUntil)
-        }
-        if (this.pixels) {
-            this.pixels.set(this.rpm)
-            if (digits) this.pixels.setSpeed(String(speed))
-            this.pixels.boost.set(signals.charges, time < this.alarmUntil ? 0 : partial, !burning)
-        }
-
-        // Drive mode: the advised range blinks red; a shift flickers the new one
-        const blink = Math.floor(time * 6) % 2 === 0
-        this.mode.set(signals.mode === 'low' ? 1 : 0, signals.advice === null ? null : signals.advice === 'low' ? 1 : 0, signals.shifting, blink)
-
-        // Hull: a shield blinks the cells white
-        this.hull.set(signals.alive ? signals.hull : 0, signals.shielded && Math.floor(time * 4) % 2 === 0)
-        signals.arms.forEach((arm, i) => this.arms[i]?.set(arm.count, arm.fill, arm.state, arm.locked))
-
-        // Nav: heading-up, with the heading eased so a twitch doesn't spin the map
-        const ease = 1 - Math.exp(-dt * 10)
-        this.heading.x += (signals.fx - this.heading.x) * ease
-        this.heading.z += (signals.fz - this.heading.z) * ease
-        const norm = Math.hypot(this.heading.x, this.heading.z) || 1
-        this.nav.update({
-            pose: { x: signals.x, z: signals.z, fx: this.heading.x / norm, fz: this.heading.z / norm },
-            distance: race.distance,
-            lapsDone: Math.min(race.lapsDone, race.laps),
-            lapShare: race.lapsDone >= race.laps ? 0 : race.lapShare,
-        })
-
-        // LCD
-        const lcd = this.lcd
-        if (race.position !== null) {
-            const place = ordinal(race.position)
-            lcd.position.set(place)
-            lcd.of.set(`/${race.of}`)
-            lcd.of.x(124 + place.length * 9.6 + 5.2)
-        } else {
-            lcd.position.set('FREE')
-            lcd.of.set('')
-        }
-
-        const lights = message?.lights
-        const inverted = !!message && lights === undefined && (message.tone === 'warn' || message.tone === 'go')
-        shown(lcd.band, inverted)
-        if (inverted) {
-            const go = message!.tone === 'go'
-            lcd.band.setAttribute('fill', go ? pod.accent : podInk.alert)
-            lcd.inverse.color(go ? pod.well : podInk.alertInk)
-        }
-        lcd.inverse.set(inverted ? message!.text : '')
-        lcd.line.set(!inverted && lights === undefined ? (message?.text ?? '') : '')
-        lcd.lights.forEach((square, i) => {
-            shown(square, lights !== undefined)
-            if (lights === undefined) return
-            const fill = i < lights ? podInk.red : 'none'
-            if (square.getAttribute('fill') !== fill) {
-                square.setAttribute('fill', fill)
-                square.setAttribute('stroke-opacity', i < lights ? '0' : '0.4')
-            }
-        })
+        const frame = { signals, race, message, time, dt, alarm: time < this.alarmUntil }
+        for (const module of this.placed) module.update(frame)
     }
 }

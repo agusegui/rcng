@@ -10,35 +10,48 @@
 //     └──────┘ │ - - - - - - - - - - - - - - │  rule at 96
 //              │ COLD FRONT WRECKED LAMPLIGHT│  feed, 30 characters
 //              └─────────────────────────────┘
+//
+// The console is a housing with two slots: the map's round end and the screen (its glass). What
+// fills them is a layout of modules (consoleModules.ts); `raceUnitLayout` is today's.
 
-import { bezelWindow, housing, lcdRule } from '../kit/shell'
+import { bezelWindow, housing } from '../kit/shell'
 import { sharedSkin } from '../kit/skins'
-import { el, Sheet } from '../kit/svg'
-import { Live, text, textIn } from '../kit/type'
+import { Sheet } from '../kit/svg'
 import type { Track } from '../../world/map/Track'
-import { TrackMap, type MapCar } from './TrackMap'
+import { ClockModule, FeedModule, MapModule, OrderModule, type ConsoleFace, type ConsoleRow } from './consoleModules'
+import { arrange, type Layout, type Module, type Slot } from './modules'
+import type { MapCar } from './TrackMap'
+
+export { FEED_CHARS, type ConsoleRow } from './consoleModules'
 
 export const CONSOLE = { w: 336, h: 128 }
-export const FEED_CHARS = 30
-const ROWS = 4
-const GLASS = { x0: 132, x1: 324 }
 
-export interface ConsoleRow {
-    name: string
-    color: string
-    /** A person (full brightness) or an AI (dimmed). */
-    human: boolean
+/** The console's slots: the map (D112, hugged by the radius-64 end) and the screen's glass. */
+export const CONSOLE_SLOTS = {
+    map: { x: 8, y: 8, w: 112, h: 112 },
+    screen: { x: 128, y: 8, w: 200, h: 112 },
+} satisfies Record<string, Slot>
+
+export type ConsoleSlot = keyof typeof CONSOLE_SLOTS
+export type ConsoleModuleId = 'map' | 'clock' | 'order' | 'feed'
+export type ConsoleLayout = Layout<ConsoleSlot, ConsoleModuleId>
+
+/** The race unit, in every mode and seat count. */
+export const raceUnitLayout: ConsoleLayout = {
+    map: 'map',
+    screen: ['clock', 'order', 'feed'],
 }
 
 export class Console {
     readonly el: HTMLDivElement
-    readonly map: TrackMap
-    private readonly label: Live
-    private readonly clock: Live
-    private readonly feed: Live
-    private readonly rows: { rank: Live; bar: SVGRectElement; name: Live; key: string }[] = []
+    private readonly modules = {
+        map: new MapModule(),
+        clock: new ClockModule(),
+        order: new OrderModule(),
+        feed: new FeedModule(),
+    } satisfies Record<ConsoleModuleId, Module<ConsoleFace>>
 
-    constructor(parent: HTMLElement, track: Track) {
+    constructor(parent: HTMLElement, track: Track, layout: ConsoleLayout = raceUnitLayout) {
         const skin = sharedSkin
         const sheet = new Sheet(CONSOLE.w, CONSOLE.h, 'console-face')
         this.el = document.createElement('div')
@@ -48,23 +61,15 @@ export class Console {
 
         const root = sheet.svg
         housing(sheet, root, CONSOLE.w, CONSOLE.h, skin, [64, 16, 16, 64])
-        this.map = new TrackMap(sheet, root, 64, 64, 56, track, skin)
-
-        const glass = bezelWindow(sheet, root, 128, 8, 200, 112, skin, { glass: ['#000000', skin.lcd] })
-        const ink = skin.lcdInk
-        this.label = new Live(text(glass, GLASS.x0 + 4, 35, 10, 'LAP', { face: 'lcd', fill: ink, opacity: 0.55 }))
-        this.clock = new Live(text(glass, GLASS.x1 - 4, 35, 20, '0:00.0', { face: 'lcd', fill: ink, anchor: 'end' }))
-        for (let i = 0; i < ROWS; i++) {
-            const top = 44 + 12 * i
-            this.rows.push({
-                rank: new Live(textIn(glass, GLASS.x0 + 4, top, 12, 10, '', { face: 'lcd', fill: ink, opacity: 0.55 })),
-                bar: el('rect', { x: GLASS.x0 + 16, y: top + 2, width: 4, height: 8, fill: 'none' }, glass),
-                name: new Live(textIn(glass, GLASS.x0 + 28, top, 12, 10, '', { face: 'lcd', fill: ink })),
-                key: '',
-            })
+        const face = { sheet, skin, track }
+        for (const slot of Object.keys(CONSOLE_SLOTS) as ConsoleSlot[]) {
+            const fill = layout[slot]
+            if (!fill) continue
+            const box = CONSOLE_SLOTS[slot]
+            // The screen's modules draw on its glass
+            const into = slot === 'screen' ? bezelWindow(sheet, root, box.x, box.y, box.w, box.h, skin, { glass: ['#000000', skin.lcd] }) : root
+            for (const { id, x, y } of arrange(box, fill, (id) => this.modules[id].size)) this.modules[id].draw(face, { parent: into, x, y })
         }
-        lcdRule(glass, GLASS.x0 + 4, GLASS.x1 - 4, 96, ink)
-        this.feed = new Live(textIn(glass, GLASS.x0 + 4, 100, 12, 10, '', { face: 'lcd', fill: ink }))
     }
 
     setVisible(visible: boolean): void {
@@ -73,28 +78,18 @@ export class Console {
 
     /** `label`: what the clock is ("LAP", or "RACE" once races have a length). */
     setClock(label: string, clock: string): void {
-        this.label.set(label)
-        this.clock.set(clock)
+        this.modules.clock.set(label, clock)
     }
 
     setOrder(rows: ConsoleRow[]): void {
-        this.rows.forEach((row, i) => {
-            const entry = rows[i]
-            const key = entry ? `${entry.name}|${entry.color}|${entry.human}` : ''
-            if (key === row.key) return
-            row.key = key
-            row.rank.set(entry ? String(i + 1) : '')
-            row.bar.setAttribute('fill', entry ? entry.color : 'none')
-            row.name.set(entry ? entry.name.toUpperCase().slice(0, 26) : '')
-            row.name.color(sharedSkin.lcdInk, entry?.human ? 1 : 0.6)
-        })
+        this.modules.order.set(rows)
     }
 
     setFeed(line: string): void {
-        this.feed.set(line.toUpperCase().slice(0, FEED_CHARS))
+        this.modules.feed.set(line)
     }
 
     updateMap(theta: number, cars: MapCar[], gate: number | null): void {
-        this.map.update(theta, cars, gate)
+        this.modules.map.update(theta, cars, gate)
     }
 }
