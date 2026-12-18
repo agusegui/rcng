@@ -18,7 +18,7 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import type { Physics } from '../physics/Physics'
+import type { Collider, Physics } from '../physics/Physics'
 
 const { vertexColor, materialEmissive } = THREE.TSL
 
@@ -193,8 +193,9 @@ export function signMesh(text: string, marker: SetMarker): THREE.Mesh {
     return sign
 }
 
-/** Fixed colliders for a piece's `box` and `cyl` marks, the piece standing at `frame` (world). */
-export function addPieceColliders(physics: Physics, piece: SetPiece, frame: THREE.Matrix4): void {
+/** Fixed colliders for a piece's `box` and `cyl` marks, the piece standing at `frame` (world). Returns them (a piece that comes and goes takes them away). */
+export function addPieceColliders(physics: Physics, piece: SetPiece, frame: THREE.Matrix4): Collider[] {
+    const out: Collider[] = []
     const world = new THREE.Matrix4()
     const position = new THREE.Vector3()
     const rotation = new THREE.Quaternion()
@@ -203,7 +204,8 @@ export function addPieceColliders(physics: Physics, piece: SetPiece, frame: THRE
         if (marker.role !== 'box' && marker.role !== 'cyl') continue
         world.multiplyMatrices(frame, marker.matrix).decompose(position, rotation, scale)
         if (marker.role === 'box') {
-            physics.addFixedBox({ halfExtents: [scale.x, scale.y, scale.z], position: { x: position.x, y: position.y, z: position.z }, rotation: { x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w } })
-        } else physics.addFixedCylinder({ x: position.x, y: position.y, z: position.z }, scale.y, scale.x)
+            out.push(physics.addFixedBox({ halfExtents: [scale.x, scale.y, scale.z], position: { x: position.x, y: position.y, z: position.z }, rotation: { x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w } }))
+        } else out.push(physics.addFixedCylinder({ x: position.x, y: position.y, z: position.z }, scale.y, scale.x))
     }
+    return out
 }

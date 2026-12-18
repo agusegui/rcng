@@ -1,0 +1,420 @@
+/* The result slip (ResultSlip.ts): the Paper board "Result — Red Mesa · prizes · round 1" on a
+   960 × 540 board, zoomed to the window. The scene stays live above the checker rule. */
+
+.rs {
+    position: fixed;
+    inset: 0 auto auto 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    pointer-events: none;
+    --paper: #f1f0eb;
+    --ink: #141414;
+    --ink-muted: #5c5a54;
+    --rule: rgb(20 20 20 / 0.2);
+    --label: 700 10px / 12px 'Archivo Narrow', 'Archivo', system-ui, sans-serif;
+}
+
+.rs.is-hidden {
+    display: none;
+}
+
+/* The scene: the podium shows through; the keys sit on it, bottom right */
+.rs-scene {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    padding: 16px 24px;
+}
+
+.rs-keys {
+    display: flex;
+    gap: 8px;
+    padding: 11px;
+    border-radius: 16px;
+    background: #1f1f1f;
+    box-shadow:
+        inset 0 0 0 3px #8e8e88,
+        inset 0 1px 0 4px rgb(255 255 255 / 0.15),
+        0 0 0 1px rgb(0 0 0 / 0.35),
+        0 2px 4px rgb(0 0 0 / 0.18),
+        0 12px 24px -8px rgb(0 0 0 / 0.45);
+    pointer-events: auto;
+}
+
+.rs-key {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.rs-key i {
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    background: linear-gradient(180deg, #f4f1e8, #c9c5b8);
+    box-shadow: inset 0 -1px 0 rgb(0 0 0 / 0.25);
+    font: 800 10px / 16px 'Archivo', system-ui, sans-serif;
+    font-style: normal;
+    color: #1a1a1a;
+}
+
+.rs-key.is-garage {
+    padding: 0 12px 0 8px;
+    background: #0a0a0a;
+    box-shadow: inset 0 -1px 0 rgb(255 255 255 / 0.07);
+}
+
+.rs-key.is-garage span {
+    font: 700 10px / 12px 'Archivo', system-ui, sans-serif;
+    font-stretch: condensed;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: rgb(233 228 212 / 0.55);
+}
+
+.rs-key.is-next {
+    justify-content: space-between;
+    min-width: 150px;
+    padding: 0 8px 0 12px;
+    background: var(--sk-lamp, #ffc23d);
+}
+
+.rs-key.is-next span {
+    font: 900 20px / 20px 'Doto', ui-monospace, monospace;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #0a0a0a;
+}
+
+/* The house rule: two rows of checks */
+.rs-checker {
+    flex: 0 0 8px;
+    background:
+        linear-gradient(90deg, var(--ink) 50%, transparent 0) 0 0 / 8px 4px repeat-x,
+        linear-gradient(90deg, transparent 50%, var(--ink) 0) 0 4px / 8px 4px repeat-x,
+        var(--paper);
+}
+
+.rs-sheet {
+    flex: 0 0 296px;
+    display: flex;
+    gap: 24px;
+    padding: 16px 24px 24px;
+    background: var(--paper);
+    pointer-events: auto;
+}
+
+.rs.is-in .rs-sheet {
+    animation: rs-rise 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes rs-rise {
+    from {
+        transform: translateY(24px);
+        opacity: 0;
+    }
+}
+
+.rs-hero {
+    flex: 0 0 210px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.rs-hero-top,
+.rs-corner {
+    display: flex;
+    flex-direction: column;
+}
+
+.rs-hero-top {
+    gap: 8px;
+}
+
+.rs-corner {
+    gap: 4px;
+}
+
+.rs-kicker,
+.rs-corner span,
+.rs-axis,
+.rs-receipt-head,
+.rs-vault-was {
+    font: var(--label);
+    font-family: 'Archivo', system-ui, sans-serif;
+    font-stretch: condensed;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+}
+
+.rs-big {
+    font: 900 64px / 56px 'Archivo', system-ui, sans-serif;
+    font-stretch: 112%;
+    letter-spacing: -0.02em;
+    text-transform: uppercase;
+    color: var(--ink);
+}
+
+.rs-corner b,
+.rs-vault-now {
+    font: 900 30px / 30px 'Doto', ui-monospace, monospace;
+    color: var(--ink);
+}
+
+/* The ladder: the classification, and what each racer was paid */
+.rs-ladder {
+    flex: 0 0 366px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+}
+
+.rs-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    border-top: 1px solid var(--rule);
+}
+
+.rs.is-in .rs-row {
+    animation: rs-row 300ms ease-out both;
+}
+
+@keyframes rs-row {
+    from {
+        opacity: 0;
+        transform: translateX(-8px);
+    }
+}
+
+.rs-row.is-projected {
+    opacity: 0.6;
+}
+
+.rs.is-in .rs-row.is-projected {
+    animation-name: rs-row-projected;
+}
+
+@keyframes rs-row-projected {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 0.6;
+    }
+}
+
+.rs-place {
+    flex: 0 0 16px;
+    font: 900 20px / 20px 'Doto', ui-monospace, monospace;
+    color: var(--ink);
+}
+
+.rs-name {
+    flex: 0 0 84px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.rs-name span,
+.rs-prizes span,
+.rs-line span {
+    font: var(--label);
+    font-family: 'Archivo', system-ui, sans-serif;
+    font-stretch: condensed;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink);
+}
+
+.rs-stamp {
+    flex-shrink: 0;
+    padding: 0 4px;
+    font: 800 10px / 16px 'Archivo', system-ui, sans-serif;
+    font-style: normal;
+    color: #ffffff;
+}
+
+.rs-stamp.is-p1 {
+    background: #e0241b;
+}
+
+.rs-stamp.is-p2 {
+    background: #3b6ff0;
+}
+
+.rs-stamp.is-p3 {
+    background: #1fa85a;
+}
+
+.rs-stamp.is-p4 {
+    background: #f2b705;
+}
+
+.rs-time {
+    flex: 0 0 56px;
+    font: 900 10px / 10px 'Doto', ui-monospace, monospace;
+    text-align: right;
+    white-space: nowrap;
+    color: var(--ink-muted);
+}
+
+.rs-time.is-ink {
+    color: var(--ink);
+}
+
+.rs-prizes {
+    flex: 1 1 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 0 6px;
+    min-width: 0;
+    max-height: 28px;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.rs-prizes span {
+    letter-spacing: 0.06em;
+    color: var(--ink-muted);
+}
+
+.rs-total {
+    flex: 0 0 52px;
+    font: 900 12px / 12px 'Doto', ui-monospace, monospace;
+    text-align: right;
+    color: var(--ink);
+}
+
+.rs-axis {
+    display: flex;
+    align-items: center;
+    height: 16px;
+    border-top: 1px solid var(--ink);
+}
+
+/* The receipt: your vault */
+.rs-receipt {
+    flex: 0 0 288px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+}
+
+.rs-receipt.is-note {
+    justify-content: flex-end;
+    padding-bottom: 2px;
+}
+
+.rs-receipt.is-note span {
+    font: 500 12px / 17px 'Archivo', system-ui, sans-serif;
+    color: var(--ink-muted);
+}
+
+.rs-receipt-head {
+    display: flex;
+    justify-content: space-between;
+    padding-bottom: 4px;
+}
+
+.rs-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 24px;
+    border-top: 1px solid var(--rule);
+}
+
+.rs-line b {
+    font: 900 10px / 10px 'Doto', ui-monospace, monospace;
+    color: var(--ink);
+}
+
+.rs-vault {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    padding-top: 10px;
+    border-top: 1px solid var(--ink);
+}
+
+.rs-vault-was {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.rs-vault-was .is-ink {
+    color: var(--ink);
+}
+
+/* The hero's player, with more than one at the screen: their stamp beside the place */
+.rs-hero-line {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.rs-stamp.is-big {
+    padding: 0 6px;
+    font-size: 16px;
+    line-height: 26px;
+}
+
+/* Every player's vault, one line each: the stamp, the car and what it stands on, the credits */
+.rs-pv {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+    border-top: 1px solid var(--rule);
+}
+
+.rs-pv-mid {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.rs-pv-name,
+.rs-pv-foot {
+    font: var(--label);
+    font-family: 'Archivo', system-ui, sans-serif;
+    font-stretch: condensed;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--ink);
+}
+
+.rs-pv-foot {
+    color: var(--ink-muted);
+}
+
+.rs-pv-now {
+    font: 900 18px / 18px 'Doto', ui-monospace, monospace;
+    color: var(--ink);
+}

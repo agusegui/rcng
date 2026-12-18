@@ -423,6 +423,17 @@
     }
 }
 
+/* The shop: the card the keys stopped on (one you don't own, tried on): the car's lamp round it */
+.bd-card.is-focus {
+    box-shadow:
+        inset 0 0 0 2px var(--sk-lamp),
+        var(--depth);
+}
+
+.bd-card.is-focus .bd-tagline {
+    display: block;
+}
+
 /* The readout: fit on the left (lamp), price on the right (print), or FITTED lit */
 .bd-readout {
     display: flex;
@@ -453,6 +464,35 @@
 
 .bd-readout b.is-dim {
     opacity: 0.22;
+}
+
+/* The shop's word: B buys (the readout lit), short of money, or a sale armed (alert) */
+.bd-readout.is-buy {
+    background: var(--sk-lamp);
+    box-shadow: none;
+}
+
+.bd-readout.is-buy b,
+.bd-readout.is-buy span {
+    color: var(--sk-well);
+}
+
+.bd-readout.is-sell {
+    background: #ff3b30;
+    box-shadow: none;
+}
+
+.bd-readout.is-sell b,
+.bd-readout.is-sell span {
+    color: #1a0503;
+}
+
+.bd-readout .is-alert {
+    color: #ff3b30;
+}
+
+.bd-readout .is-short {
+    opacity: 0.4;
 }
 
 .bd-chips {
@@ -505,6 +545,73 @@
     flex-direction: column;
     gap: 8px;
     padding: 12px;
+}
+
+/* Another player's car on the car step: there to see, not to pick */
+.bd-card.is-taken {
+    opacity: 0.4;
+    cursor: default;
+}
+
+/* Split screen: whose vault the bench is spending, their tag in their colour (in place of the word) */
+.bd-vault-seat {
+    display: none;
+    margin-right: 6px;
+    padding: 0 4px;
+    border-radius: 3px;
+    font-style: normal;
+    font-weight: 800;
+    color: #ffffff;
+}
+
+.bd-vault.has-seat .bd-vault-seat {
+    display: inline-block;
+}
+
+.bd-vault.has-seat .bd-vault-word {
+    display: none;
+}
+
+/* The vault: the cup's credits, lit in the car's lamp; the cup and round above, the keys below */
+.bd-vault {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+}
+
+.bd-vault-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font: var(--print);
+    letter-spacing: var(--print-tracking);
+    text-transform: uppercase;
+    color: var(--sk-label);
+}
+
+.bd-vault-head small {
+    font: inherit;
+}
+
+.bd-vault-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+}
+
+.bd-vault-cr {
+    font: 900 30px / 26px var(--font-lcd);
+    color: var(--sk-lamp);
+}
+
+.bd-vault-row small,
+.bd-vault-keys {
+    font: 900 7px / 8px var(--font-lcd);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--bone);
+    opacity: 0.5;
 }
 
 .bd-track {

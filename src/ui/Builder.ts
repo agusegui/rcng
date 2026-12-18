@@ -11,9 +11,13 @@
 // (main.ts reloads the page into its paddock), and hovering one judges the build against it. Hovering a card tries it on (the sheet previews it); clicking, or
 // ← →, fits it. Nothing else is printed: no key hints, no captions.
 //
-// Every part is unlocked for now; prices are shown so the shop can slot in when races start
-// paying out credits.
+// The shop (the cup's money, src/data/economy.ts): with `shop`, a part you don't own only tries on.
+// ← → (or a click) stops on it and its readout offers it (B BUY, or NEED what's short); B (□) or a
+// second click pays and fits it. B on a fitted part arms a sale (SELL +half?), B again sells it and
+// the slot goes back to stock. The vault's credits sit at the top of the sheet. Without `shop`
+// (?free) every part is open, as before the cup.
 
+import { partIn, priceOf, sellPrice, type Slot } from '../data/economy'
 import { buildStats, statLabels, terrainLabels, tirePrices, trackFit, type Build, type StatId, type Terrain, type TrackMix } from '../data/build'
 import { armorOrder, armors, bombOrder, bombs, gunOrder, guns, rocketOrder, rockets } from '../data/arsenal'
 import { customPaintPrice, liveries, swatches, type PaintColors } from '../data/paint'
@@ -92,6 +96,8 @@ interface Card {
     fitted: boolean
     change: Change
     custom?: boolean
+    /** Another player's car: shown, not picked. */
+    taken?: boolean
 }
 
 export interface BuilderOptions {
@@ -119,7 +125,30 @@ export interface BuilderOptions {
     quality?: QualityOptions
     /** The RADIO dock row (none: no row). */
     radio?: RadioOptions
+    /** The cup's shop (none: ?free, every part open). */
+    shop?: ShopOptions
+    /** Split screen: who's at the bench (their tag and colour), or null alone. */
+    seat?: () => { tag: string; color: string } | null
+    /** A car another player is driving: their tag (its card can't be picked), or null. */
+    takenBy?: (car: VehicleId) => string | null
 }
+
+export interface ShopOptions {
+    /** Credits in the vault now. */
+    credits: () => number
+    /** The vault well's caption: the cup and the round ('Cup 1 · round 2 of 3'). */
+    caption: () => string
+    owns: (car: VehicleId, slot: Slot, id: string) => boolean
+    /** Pay for a part and fit it (`change`); false when the credits don't reach. */
+    buy: (slot: Slot, id: string, change: Partial<Build>) => boolean
+    /** Sell the fitted part back for half; its slot goes back to stock. */
+    sell: (slot: Slot, id: string) => void
+    /** The buy key's glyph for whoever is at the bench (B, □, X, or , on the arrows' half). */
+    key?: () => string
+}
+
+/** The categories whose cards are parts for sale: each one is its slot. */
+const shopSlots: Category[] = ['paint', 'tire', 'block', 'cams', 'intake', 'turbo', 'shocks', 'gun', 'rockets', 'bombs', 'armor']
 
 export interface RadioOptions {
     /** The stations, in card order, and the lap's pick. */
@@ -146,6 +175,7 @@ export interface QualityOptions {
 export type LapOption = Omit<LapPreview, 'mix'> & { mix: TrackMix }
 
 const credits = (value: number) => (value === 0 ? 'Stock' : `${value.toLocaleString('en-US')} cr`)
+const number = (value: number) => value.toLocaleString('en-US')
 /** A fit ratio as a signed percentage: +15%, −3%, ±0%. */
 function percent(ratio: number): string {
     const value = Math.round((ratio - 1) * 100)
@@ -176,6 +206,14 @@ export class Builder {
     private build!: Build
     private cards: Card[] = []
     private preview: Change | null = null
+    /** The shop: the card ← → or a click stopped on that isn't owned (it's tried on, not fitted). */
+    private focus: number | null = null
+    /** The shop: B was pressed on the fitted part; B again sells it. */
+    private selling = false
+    private readonly vaultCredits: HTMLElement | null = null
+    private readonly vaultCaption: HTMLElement | null = null
+    private readonly vaultSeat: HTMLElement | null = null
+    private readonly vaultKeys: HTMLElement | null = null
 
     constructor(parent: HTMLElement, private readonly options: BuilderOptions) {
         const go = options.goLabel
@@ -202,6 +240,7 @@ export class Builder {
                 </div>
                 <div class="bd-side">
                     <aside class="bd-sheet bd-housing">
+                        ${options.shop ? '<div class="bd-well bd-vault"><div class="bd-vault-head"><span><i class="bd-vault-seat"></i><span class="bd-vault-word">Vault</span></span><small class="bd-vault-cup"></small></div><div class="bd-vault-row"><b class="bd-vault-cr"></b><small>cr</small></div><small class="bd-vault-keys">B buy · B B sell</small></div>' : ''}
                         <span class="bd-track"></span>
                         <div class="bd-well bd-fit">
                             <div class="bd-fit-head"><b class="bd-fit-total"></b><small class="bd-fit-note">vs stock</small></div>
@@ -224,6 +263,10 @@ export class Builder {
         this.fitRows = root.querySelector('.bd-fit-rows')!
         this.fitNote = root.querySelector('.bd-fit-note')!
         this.songWell = root.querySelector('.bd-song')!
+        this.vaultCredits = root.querySelector('.bd-vault-cr')
+        this.vaultCaption = root.querySelector('.bd-vault-cup')
+        this.vaultSeat = root.querySelector('.bd-vault-seat')
+        this.vaultKeys = root.querySelector('.bd-vault-keys')
         this.steps = {
             lap: root.querySelector<HTMLElement>('[data-step="lap"]') ?? undefined,
             car: root.querySelector<HTMLElement>('[data-step="car"]')!,
@@ -278,14 +321,15 @@ export class Builder {
                 return
             }
             const card = target.closest<HTMLElement>('.bd-card')
-            if (card) this.apply(this.cards[Number(card.dataset.index)].change)
+            if (card) this.pick(Number(card.dataset.index))
         })
         this.cardRow.addEventListener('pointerover', (event) => {
             const card = (event.target as HTMLElement).closest<HTMLElement>('.bd-card')
             const change = card ? this.cards[Number(card.dataset.index)].change : null
             if (change !== this.preview) this.setPreview(change)
         })
-        this.cardRow.addEventListener('pointerleave', () => this.setPreview(null))
+        // Off the cards: back to the card the keys stopped on (if it's one you don't own), else the build
+        this.cardRow.addEventListener('pointerleave', () => this.setPreview(this.focus !== null ? (this.cards[this.focus]?.change ?? null) : null))
         this.cardRow.addEventListener('scroll', () => this.markOverflow(), { passive: true })
 
         this.fitToWindow()
@@ -300,12 +344,19 @@ export class Builder {
     setVisible(visible: boolean): void {
         this.root.classList.toggle('is-hidden', !visible)
         if (!visible) this.setPreview(null)
+        else if (this.car && this.options.shop) {
+            // Back from a race: the vault and the prices it can pay have moved
+            this.renderCards()
+            this.renderSheet()
+        }
     }
 
     /** Show a car and its build (call after any change). */
     setState(car: VehicleSpec, build: Build): void {
         this.car = car
         this.build = build
+        this.focus = null
+        this.selling = false
         this.applySkin(car.id)
         this.renderRail()
         this.renderCards()
@@ -332,6 +383,8 @@ export class Builder {
 
     setCategory(category: Category): void {
         this.category = category
+        this.focus = null
+        this.selling = false
         if (category !== 'car' && category !== 'lap' && !settings.includes(category)) this.partCategory = category
         this.setPreview(null)
         this.renderRail()
@@ -352,13 +405,82 @@ export class Builder {
         if (this.category === 'lap') return this.stepLap(step)
         if (this.category === 'car') return this.stepCar(step)
         if (this.category === 'quality') return this.stepQuality(step)
-        const fitted = this.cards.findIndex((card) => card.fitted)
-        const next = this.cards[(fitted + step + this.cards.length) % this.cards.length]
-        if (next) this.apply(next.change)
+        const from = this.focus ?? this.cards.findIndex((card) => card.fitted)
+        const index = (from + step + this.cards.length) % this.cards.length
+        const next = this.cards[index]
+        if (!next) return
+        this.selling = false
+        if (this.owned(next)) {
+            this.focus = null
+            this.apply(next.change)
+        } else {
+            // Not yours: try it on, and offer it
+            this.focus = index
+            this.setPreview(next.change)
+            this.renderCards()
+        }
+    }
+
+    /** A click on a card: an owned one fits; one you don't own is tried on, and a second click buys it. */
+    private pick(index: number): void {
+        const card = this.cards[index]
+        if (!card || card.taken) return
+        if (this.owned(card)) {
+            if (this.selling && card.fitted) return this.trade() // the armed sale, confirmed
+            this.focus = null
+            this.selling = false
+            return this.apply(card.change)
+        }
+        if (this.focus === index) return this.trade()
+        this.focus = index
+        this.selling = false
+        this.setPreview(card.change)
+        this.renderCards()
+    }
+
+    /**
+     * B (□): buy the card the keys stopped on, if the vault reaches; on the fitted part, arm a sale,
+     * then sell. Nothing without a shop, or on a stock part.
+     */
+    trade(): void {
+        const shop = this.options.shop
+        if (!shop || !this.car) return
+        if (this.focus !== null) {
+            const card = this.cards[this.focus]
+            const part = card && this.partOf(card)
+            if (!part || !card.change.build) return
+            if (!shop.buy(part.slot, part.id, card.change.build)) this.renderCards() // short: the readout says by how much
+            return
+        }
+        const fitted = this.cards.find((card) => card.fitted)
+        const part = fitted && this.partOf(fitted)
+        if (!part || priceOf(this.car.id, part.slot, part.id) === 0) return
+        if (!this.selling) {
+            this.selling = true
+            return this.renderCards()
+        }
+        this.selling = false
+        shop.sell(part.slot, part.id)
+    }
+
+    /** The part a card puts on the car, where the open category is a shop slot. */
+    private partOf(card: Card): { slot: Slot; id: string } | null {
+        if (!shopSlots.includes(this.category) || !card.change.build) return null
+        const slot = this.category as Slot
+        const change = card.change.build
+        return { slot, id: partIn({ ...this.build, ...change, engine: { ...this.build.engine, ...change.engine } }, slot) }
+    }
+
+    /** Owned, stock, or not for sale (no shop: everything's open). */
+    private owned(card: Card): boolean {
+        const shop = this.options.shop
+        const part = shop ? this.partOf(card) : null
+        return !shop || !part || shop.owns(this.car.id, part.slot, part.id)
     }
 
     private stepCar(step: number): void {
-        const order = this.options.cars.map((car) => car.id)
+        // The next car no other player is driving
+        const order = this.options.cars.map((car) => car.id).filter((id) => id === this.car.id || !this.options.takenBy?.(id))
         this.options.onSelectCar(order[(order.indexOf(this.car.id) + step + order.length) % order.length])
     }
 
@@ -438,7 +560,7 @@ export class Builder {
         const telling = !!fits && new Set(fits.map(percent)).size > 1
         this.cardRow.dataset.category = this.category
         this.cardRow.innerHTML = this.cards.map((card, index) => this.cardHtml(card, index, telling ? fits![index] : null)).join('')
-        this.cardRow.querySelector('.is-fitted')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        ;(this.cardRow.querySelector('.is-focus') ?? this.cardRow.querySelector('.is-fitted'))?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
         this.markOverflow()
     }
 
@@ -472,19 +594,31 @@ export class Builder {
                       .join('')}</div>`
                 : ''
         const left = fit !== null ? `<b class="${tone(fit)}">${percent(fit)}</b>` : card.tag ? `<b class="${card.dim ? 'is-dim' : ''}">${card.tag}</b>` : '<b></b>'
-        const right =
-            card.note !== undefined
-                ? `<span class="${card.fitted ? 'is-lit' : ''}">${card.note}</span>`
-                : card.fitted
-                  ? '<span class="is-lit">Fitted</span>'
-                  : card.price !== null
-                    ? `<span>${credits(card.price)}</span>`
-                    : ''
-        return `<div class="bd-card${card.fitted ? ' is-fitted' : ''}${card.custom ? ' is-custom' : ''}" role="button" tabindex="-1" data-index="${index}">
+        const shop = this.options.shop
+        const part = shop ? this.partOf(card) : null
+        const focused = this.focus === index
+        // The shop's word on the right: owned or not, what it costs, and what B would do here
+        let readout = ''
+        let right: string
+        if (card.note !== undefined) right = `<span class="${card.fitted ? 'is-lit' : ''}">${card.note}</span>`
+        else if (card.fitted && this.selling && part) {
+            readout = ' is-sell'
+            right = `<span>B sell +${number(sellPrice(this.car.id, part.slot, part.id))}?</span>`
+        } else if (card.fitted) right = '<span class="is-lit">Fitted</span>'
+        else if (shop && part && card.price && !shop.owns(this.car.id, part.slot, part.id)) {
+            const short = card.price - shop.credits()
+            if (focused && short > 0) right = `<span class="is-alert">Need ${number(short)}</span>`
+            else if (focused) {
+                readout = ' is-buy'
+                right = `<span>B buy ${number(card.price)}</span>`
+            } else right = `<span class="${short > 0 ? 'is-short' : ''}">${credits(card.price)}</span>`
+        } else if (shop && part && card.price) right = '<span>Owned</span>'
+        else right = card.price !== null ? `<span>${credits(card.price)}</span>` : ''
+        return `<div class="bd-card${card.fitted ? ' is-fitted' : ''}${focused ? ' is-focus' : ''}${card.custom ? ' is-custom' : ''}${card.taken ? ' is-taken' : ''}" role="button" tabindex="-1" data-index="${index}">
             ${box}
             <span class="bd-card-name">${card.name}</span>
             ${chips || `<p class="bd-tagline">${card.tagline}</p>`}
-            <div class="bd-readout">${left}${right}</div>
+            <div class="bd-readout${readout}">${left}${right}</div>
         </div>`
     }
 
@@ -512,6 +646,8 @@ export class Builder {
                     price: null,
                     fitted: spec.id === car,
                     change: { car: spec.id },
+                    // Another player's car: theirs while they're at the screen
+                    ...(spec.id !== car && this.options.takenBy?.(spec.id) ? { note: `${this.options.takenBy(spec.id)}'s`, taken: true } : {}),
                 }))
             case 'paint': {
                 const cards: Card[] = liveries(car).map((livery) => ({
@@ -674,6 +810,23 @@ export class Builder {
 
     private renderSheet(): void {
         if (!this.car) return
+        const shop = this.options.shop
+        if (shop && this.vaultCredits && this.vaultCaption) {
+            this.vaultCredits.textContent = number(shop.credits())
+            this.vaultCaption.textContent = shop.caption()
+            // Whose vault, with more than one at the screen: their tag in their colour
+            const seat = this.options.seat?.() ?? null
+            if (this.vaultSeat) {
+                // The tag stands for the word (the head keeps to one line beside the cup)
+                this.vaultSeat.textContent = seat?.tag ?? ''
+                this.vaultSeat.closest('.bd-vault')?.classList.toggle('has-seat', !!seat)
+                if (seat) this.vaultSeat.style.background = seat.color
+            }
+            if (this.vaultKeys) {
+                const key = shop.key?.() ?? 'B'
+                this.vaultKeys.textContent = `${key} buy · ${key} ${key} sell`
+            }
+        }
         const preview = this.preview
         const settingsOpen = settings.includes(this.category)
         const radioOpen = this.category === 'radio' && !!this.options.radio

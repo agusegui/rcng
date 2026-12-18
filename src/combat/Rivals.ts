@@ -13,7 +13,9 @@ import { clamp } from '../core/maths'
 import type { Ticker } from '../core/Ticker'
 import { armors, bombs, guns, rockets, type ArmorId, type BombId, type GunId, type RocketId } from '../data/arsenal'
 import type { DriveMode } from '../data/drivetrain'
-import { turboCharges } from '../data/parts'
+import { buildLoadout, type Build } from '../data/build'
+import { engineTune } from '../data/engines'
+import { shocks, turboCharges, turbos } from '../data/parts'
 import { liveries, paintCells } from '../data/paint'
 import { tires } from '../data/tires'
 import { vehicles, type VehicleId } from '../data/vehicles'
@@ -105,10 +107,15 @@ export class Rival {
     private lastAt = 0
     private driven = 0
 
-    constructor(readonly cast: RivalCast, home: Pose) {
+    /** `build`: what it bought in the cup (src/data/economy.ts); none races its signature kit on stock parts. */
+    constructor(
+        readonly cast: RivalCast,
+        home: Pose,
+        readonly build: Build | null = null,
+    ) {
         this.home = home
         this.combatant = new Combatant(cast.name, cast.car, false, cast.color)
-        this.combatant.setLoadout({ gun: guns[cast.gun], rockets: rockets[cast.rockets], bombs: bombs[cast.bombs], armor: armors[cast.armor] })
+        this.combatant.setLoadout(build ? buildLoadout(build) : { gun: guns[cast.gun], rockets: rockets[cast.rockets], bombs: bombs[cast.bombs], armor: armors[cast.armor] })
     }
 
     /** Distance along the track it last knew it was at. */
@@ -361,15 +368,22 @@ export class Rivals {
         private readonly track: Track | null,
     ) {}
 
-    /** Build the rivals at their home poses (async: models load). */
-    async spawn(casts: RivalCast[], homes: Pose[]): Promise<void> {
+    /**
+     * Build the rivals at their home poses (async: models load). `builds`: each one's cup build (its
+     * vault's tyres, engine, turbo, shocks and arsenal); none, or null for one, races the signature
+     * kit on all-terrains and a stock engine.
+     */
+    async spawn(casts: RivalCast[], homes: Pose[], builds?: (cast: RivalCast) => Build | null): Promise<void> {
         const weapons = await loadWeapons()
         await Promise.all(
             casts.map(async (cast, i) => {
                 const spec = vehicles[cast.car]
-                const [body, tire, carArms] = await Promise.all([loadBody(spec), loadTire(tires.allTerrain), loadArsenal(cast.car)])
-                const rival = new Rival(cast, homes[i])
-                const vehicle = new VehiclePhysics(this.physics, spec, tires.allTerrain, homes[i].position)
+                const build = builds?.(cast) ?? null
+                const tireSpec = tires[build?.tire ?? 'allTerrain']
+                const [body, tire, carArms] = await Promise.all([loadBody(spec), loadTire(tireSpec), loadArsenal(cast.car)])
+                const rival = new Rival(cast, homes[i], build)
+                const vehicle = new VehiclePhysics(this.physics, spec, tireSpec, homes[i].position)
+                if (build) vehicle.setParts({ engine: engineTune(cast.car, build.engine), turbo: turbos[build.turbo], shocks: shocks[build.shocks] })
                 vehicle.moveTo(homes[i].position, homes[i].yaw)
                 const visual = new VehicleVisual(this.scene, vehicle)
                 const livery = new Livery(body.object, cast.car)

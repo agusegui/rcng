@@ -6,7 +6,7 @@ import { Reactions } from './combat/Reactions'
 import { ArmsVisual } from './combat/ArmsVisual'
 import { Combat } from './combat/Combat'
 import { Combatant } from './combat/Combatant'
-import { pickRivals, Rivals } from './combat/Rivals'
+import { pickRivals, Rivals, type Rival } from './combat/Rivals'
 import { Inputs, type InputSource } from './core/Inputs'
 import { damp } from './core/maths'
 import { Rumble } from './core/Rumble'
@@ -20,12 +20,36 @@ import { tireOrder, tires, type TireId } from './data/tires'
 import type { SurfaceId } from './data/surfaces'
 import { vehicleOrder, vehicles, type VehicleId } from './data/vehicles'
 import { callouts, calloutVoices } from './data/callouts'
+import {
+    buy,
+    cupLap,
+    cupLaps,
+    FREE,
+    fit,
+    leaveSeat,
+    loadCareer,
+    owns,
+    payouts,
+    prizeLabels,
+    rivalPlan,
+    rivalRacer,
+    rivalShop,
+    saveCareer,
+    sell,
+    settleRound,
+    vaultBuild,
+    vaultOf,
+    type Payout,
+    type RacerId,
+    type RoundResult,
+} from './data/economy'
 import { voiceProfile, type VoiceProfile } from './data/voices'
 import { Physics } from './physics/Physics'
 import { VehiclePhysics, type VehicleControls } from './physics/VehiclePhysics'
-import { bestLap, COOL_DOWN_SPEED, Race, type LapRun } from './race/Race'
+import { bestLap, COOL_DOWN_SPEED, Race, type Classified, type LapRun } from './race/Race'
 import { RaceCalls } from './race/RaceCalls'
 import { Standings } from './race/Standings'
+import { RaceTally, type RaceSummary } from './race/Tally'
 import { loadViews, saveViews, type DriveView } from './render/cameraViews'
 import { FollowCamera } from './render/FollowCamera'
 import { TIME } from './render/DayCycle'
@@ -36,8 +60,10 @@ import { CameraPanel } from './ui/CameraPanel'
 import { Curtain } from './ui/Curtain'
 import { createDebugPanel } from './ui/Debug'
 import { Hud, type Seat as HudSeat } from './ui/hud/Hud'
+import { formatTime } from './ui/hud/messages'
 import type { StripKind } from './ui/hud/KeyStrip'
-import { playerColors } from './ui/kit/skins'
+import { playerColors, skinVars } from './ui/kit/skins'
+import { ResultSlip, type SlipData, type SlipRow } from './ui/ResultSlip'
 import { SeatsPanel } from './ui/SeatsPanel'
 import { loadArsenal, loadBody, loadEngines, loadTire, loadWeapons } from './vehicle/assets'
 import { fitCheck } from './vehicle/fitCheck'
@@ -52,6 +78,7 @@ import { Tent } from './world/Tent'
 import { TestTrack } from './world/TestTrack'
 import { World } from './world/World'
 import { loadSetKit } from './world/sets'
+import { Podium, PODIUM_URL } from './world/Podium'
 
 // ?map=mars → Mars Crater Run; ?map=proving → the 3×3 surface test grid from slice 1.
 // Default: the lap last picked in the garage's lap step, else Red Mesa. `?map=` isn't saved.
@@ -104,12 +131,13 @@ function initialMap(): string {
     return asked === 'proving' || (asked !== null && Object.hasOwn(maps, asked)) ? asked : redMesa.id
 }
 
-function takeLapSwitch(): { name: string } | null {
+/** `shop`: on from a race's result, so the paddock opens on the parts, not the lap step. */
+function takeLapSwitch(): { name: string; shop: boolean } | null {
     try {
         const raw = sessionStorage.getItem(SWITCH_KEY)
         sessionStorage.removeItem(SWITCH_KEY)
-        const parsed = JSON.parse(raw ?? 'null') as { name?: unknown } | null
-        return parsed && typeof parsed.name === 'string' ? { name: parsed.name } : null
+        const parsed = JSON.parse(raw ?? 'null') as { name?: unknown; shop?: unknown } | null
+        return parsed && typeof parsed.name === 'string' ? { name: parsed.name, shop: parsed.shop === true } : null
     } catch {
         return null
     }
@@ -146,8 +174,14 @@ async function start() {
     const paddock = tent
 
     let mode: Mode = params.get('mode') === 'drive' ? 'drive' : 'garage'
+    /** The car on the deck (and P1's on the road): whoever is at the paddock's bench. P1's own is `p1.pick`. */
     let carId = initialCar()
-    let build = loadBuild(carId)
+    // The cup (data/economy.ts): every racer's vault, builds and the round. ?free: the free garage
+    const career = loadCareer()
+    const seatRacer = (index: number): RacerId => `p${index + 1}`
+    /** A car's build: the vault's (owned parts only) in the cup, the free garage's with ?free. */
+    const carBuild = (car: VehicleId, index = 0) => (FREE ? loadBuild(car) : vaultBuild(vaultOf(career, seatRacer(index)), car))
+    let build = carBuild(carId)
     const drivePose = () => (world ? world.gridPose(0) : PROVING_SPAWN)
     const spawn = mode === 'garage' ? paddock.carPose() : drivePose()
 
@@ -182,9 +216,11 @@ async function start() {
     const music = new Music(combat.sfx)
     music.setLap(MAP === 'proving' ? redMesa.id : MAP) // the proving grid plays the first lap's song
     let playerVoice = voiceProfile(carId, build.engine, turbos[build.turbo])
-    /** Rivals run their family's stock engine and blower. */
-    const rivalVoices = new Map<VehicleId, VoiceProfile>()
-    const rivalVoice = (car: VehicleId) => rivalVoices.get(car) ?? rivalVoices.set(car, voiceProfile(car, stockEngine, turbos.blower)).get(car)!
+    /** A rival's engine note: its cup build's engine and turbo, or its family's stock engine and blower. */
+    const rivalVoices = new Map<Rival, VoiceProfile>()
+    const rivalVoice = (rival: Rival) =>
+        rivalVoices.get(rival) ??
+        rivalVoices.set(rival, voiceProfile(rival.cast.car, rival.build?.engine ?? stockEngine, turbos[rival.build?.turbo ?? 'blower'])).get(rival)!
     const cameraRight = new THREE.Vector3()
 
     // ------------------------------------------------------------------ race + HUD
@@ -244,7 +280,7 @@ async function start() {
             return playerVoice
         },
         get car() {
-            return carId
+            return p1.pick
         },
         rig: null,
         pick: carId,
@@ -256,6 +292,17 @@ async function start() {
         off: [],
     }
     const seats: Seat[] = [p1]
+    /**
+     * The paddock's bench: the builder and the car on the deck are one player's at a time. Whoever
+     * touches the builder's keys takes it (`takeBench`); it's P1's again before every race, as P1's
+     * car is the deck's. Its vault is the one the shop spends.
+     */
+    let bench: Seat = p1
+    const benchIndex = () => Math.max(0, seats.indexOf(bench))
+    const benchVault = () => vaultOf(career, seatRacer(benchIndex()))
+    /** The glyph of a seat's buy key: B (P1's half), , (the arrows' half), □ or X on a pad. */
+    const buyKey = (seat: Seat) =>
+        seat.inputs.device === 'playstation' ? '□' : seat.inputs.device === 'xbox' ? 'X' : seat.inputs.source.keys === 'right' ? ',' : 'B'
     const seatOf = (c: Combatant | null) => seats.find((seat) => seat.combatant === c)
     /** What a seat's key strip shows: its pad's buttons, or its half of the keyboard. */
     const stripOf = (seat: Seat): StripKind => {
@@ -329,10 +376,20 @@ async function start() {
     }
     wireCharges()
     const rivals = params.get('rivals') === '0' ? null : new Rivals(physics, stage.scene, combat, world?.track ?? null)
-    void rivals?.spawn(
-        pickRivals(carId, vehicleOrder, FIELD - 1, (params.get('rivals') ?? '').toLowerCase().split(',').filter(Boolean)),
-        world ? [1, 2, 3].map((slot) => world.gridPose(slot)) : PROVING_DUMMIES,
-    ).then(() => exposeDev())
+    /** A regular's shopping, down its plan (its signature kit, then the engine), as far as its vault reaches. */
+    const rivalShopping = (cast: Rival['cast']) =>
+        rivalShop(vaultOf(career, rivalRacer(cast.name)), cast.car, rivalPlan(cast.car, { gun: cast.gun, rockets: cast.rockets, bombs: cast.bombs, armor: cast.armor }))
+    const lineup = pickRivals(carId, vehicleOrder, FIELD - 1, (params.get('rivals') ?? '').toLowerCase().split(',').filter(Boolean))
+    if (!FREE) {
+        for (const cast of lineup) {
+            career.names[rivalRacer(cast.name)] = cast.name
+            rivalShopping(cast) // a new vault spends its start money; after that, what each race paid
+        }
+        saveCareer(career)
+    }
+    void rivals
+        ?.spawn(lineup, world ? [1, 2, 3].map((slot) => world.gridPose(slot)) : PROVING_DUMMIES, FREE ? undefined : (cast) => vaultBuild(vaultOf(career, rivalRacer(cast.name)), cast.car))
+        .then(() => exposeDev())
 
     /** The player's arsenal: brackets, gun, pods and armour for the current car (async, newest wins). */
     let arms: ArmsVisual | null = null
@@ -373,7 +430,35 @@ async function start() {
         bestLap,
         onSelectLap: (id) => switchLap(id),
         goLabel: world ? 'Race' : 'Drive',
-        onSelectCar: (id) => void selectCar(id),
+        shop: FREE
+            ? undefined
+            : {
+                  credits: () => benchVault().cr,
+                  caption: () => `Cup ${career.cup.number} · round ${career.cup.round + 1} of ${cupLaps.length}`,
+                  owns: (car, slot, id) => owns(benchVault(), car, slot, id),
+                  key: () => buyKey(bench),
+                  buy: (slot, id, change) => {
+                      if (!buy(benchVault(), carId, slot, id)) return false
+                      setBuild(change) // fits it, and keeps the vault
+                      return true
+                  },
+                  sell: (slot, id) => {
+                      const after = sell(benchVault(), carId, slot, id)
+                      if (!after) return
+                      const previous = build
+                      build = after
+                      applyBuild(previous)
+                  },
+              },
+        seat: () => (seats.length > 1 ? { tag: `P${benchIndex() + 1}`, color: playerColors[benchIndex()] } : null),
+        takenBy: (car) => {
+            const other = seats.find((seat) => seat !== bench && seat.car === car)
+            return other ? `P${seats.indexOf(other) + 1}` : null
+        },
+        onSelectCar: (id) => {
+            if (seats.some((seat) => seat !== bench && seat.car === id)) return // another player's
+            void selectCar(id)
+        },
         onChange: (change) => setBuild(change),
         onGo: () => enterDrive(),
         onCategory: (category) => showBay(category),
@@ -422,18 +507,18 @@ async function start() {
      * follows the switch, so the address stays true; `?mode=` goes (it's back to the garage).
      */
     let switchingLap = false
-    function switchLap(id: string) {
+    function switchLap(id: string, shop = false) {
         if (switchingLap || id === world?.def.id || !Object.hasOwn(maps, id)) return
         switchingLap = true
         const url = new URL(location.href)
         try {
             localStorage.setItem(MAP_KEY, id)
-            sessionStorage.setItem(SWITCH_KEY, JSON.stringify({ name: maps[id].name }))
+            sessionStorage.setItem(SWITCH_KEY, JSON.stringify({ name: maps[id].name, shop }))
         } catch {
             url.searchParams.set('map', id) // no storage: the address carries it
         }
         if (url.searchParams.has('map')) url.searchParams.set('map', id)
-        if (url.searchParams.has('car')) url.searchParams.set('car', carId)
+        if (url.searchParams.has('car')) url.searchParams.set('car', p1.pick)
         url.searchParams.delete('mode')
         // Flags stay bare (?mute, not ?mute=)
         url.search = [...url.searchParams].map(([key, value]) => (value ? `${key}=${encodeURIComponent(value)}` : key)).join('&')
@@ -464,6 +549,7 @@ async function start() {
 
     /** Push the build to physics, visuals, paint and UI. */
     function applyBuild(previous?: Build) {
+        if (!FREE) build = fit(benchVault(), carId, build) // only what the bench's vault owns goes on
         const engine = engineTune(carId, build.engine)
         const turbo = turbos[build.turbo]
         const shock = shocks[build.shocks]
@@ -486,7 +572,8 @@ async function start() {
         previewArmor()
 
         builder.setState(vehicles[carId], build)
-        saveBuild(carId, build)
+        if (FREE) saveBuild(carId, build)
+        else saveCareer(career)
     }
 
     function setBuild(change: Partial<Build>) {
@@ -501,11 +588,12 @@ async function start() {
      * new spec, and the car's own saved build comes back with it.
      */
     let swapping = 0
-    async function selectCar(id: VehicleId) {
-        if (id === carId) return
+    async function selectCar(id: VehicleId, force = false) {
+        if (id === carId && !force) return
         const token = ++swapping
         const spec = vehicles[id]
-        const nextBuild = loadBuild(id)
+        const owner = bench
+        const nextBuild = carBuild(id, benchIndex())
         const [body] = await Promise.all([loadBody(spec), loadTire(tires[nextBuild.tire])])
         if (token !== swapping) return
         const pose =
@@ -531,13 +619,15 @@ async function start() {
 
         carId = id
         build = nextBuild
-        localStorage.setItem(CAR_KEY, id)
+        owner.pick = id
+        owner.run?.setProfile(id)
+        if (owner === p1) localStorage.setItem(CAR_KEY, id)
         partsPreview = null
         applyBuild()
         carAudio.blip() // the new car's engine catches
         void mountArms()
         showBay(builder.currentCategory)
-        p1.run?.setProfile(id)
+        if (owner !== p1) showSeats() // the guest's chip shows its new car
         race?.reset() // a new car is back on the grid
         if (mode === 'drive') camera.lookAlong(Math.cos(pose.yaw), -Math.sin(pose.yaw))
         if (cameraPanel.isOpen) cameraPanel.open(p1.view, carId) // in the new car's pod
@@ -562,15 +652,255 @@ async function start() {
         race.events.on('results', (rows) => {
             const name = (id: number) => combat.combatants.find((c) => c.id === id)?.name ?? `#${id}`
             console.info(`[race] ${world.def.name}: ${rows.map((r) => `${r.place}. ${name(r.id)} ${r.finished ? r.time!.toFixed(2) : `~${r.projected.toFixed(1)}${r.lapsDown ? ` (+${r.lapsDown} lap)` : ''}`}`).join(' · ')}`)
+            if (mode !== 'drive' || !standings) return
+            // The pay: the cup's lap only (any other is practice), then the rivals shop with theirs
+            const summary = tally.close(rows, standings, race.laps, racerOf)
+            seats.forEach((seat, i) => (career.names[seatRacer(i)] = vehicles[seat.car].name))
+            // Every player's vault before the pay, for the receipt's count-up
+            const was = new Map(seats.map((_, i) => [seatRacer(i), vaultOf(career, seatRacer(i)).cr]))
+            const at = { cup: career.cup.number, round: career.cup.round, practice: FREE || world.def.id !== cupLap(career) }
+            const result = at.practice ? null : settleRound(career, world.def.id, summary.tallies)
+            if (result) {
+                for (const rival of rivals?.list ?? []) rivalShopping(rival.cast)
+                saveCareer(career)
+            }
+            startCeremony(rows, summary, result, was, at)
         })
         // Back on the grid (a restart, a new car): everyone races again
         // The soundtrack starts from the top at the green light and stops when the grid is back
         race.events.on('state', (state) => {
-            if (state === 'running') music.start()
+            if (state === 'running') {
+                music.start()
+                tally.reset()
+                tally.counting = true
+            }
             if (state !== 'grid') return
             music.stop()
+            tally.reset()
             for (const c of combat.combatants) c.retired = false
         })
+    }
+
+    // ------------------------------------------------------------------ the result: podium, prizes, vaults
+    // The flag's results close the race. It pays (the cup's lap only: any other lap is practice),
+    // the top three stand on the podium a little past the line (the rest park on the grid), the
+    // cameras turn to it, and the slip says what everyone was paid and what your vault holds now.
+    // ↵ goes on to the cup's next lap (its paddock opens on the shop), G back to this lap's.
+    const tally = new RaceTally(combat)
+    let podium: Podium | null = null
+    if (world)
+        void loadSetKit(PODIUM_URL).then((kit) => {
+            const piece = kit?.get('podium')
+            if (piece) podium = new Podium(physics, stage.scene, piece)
+        })
+    const slip = new ResultSlip(app, { onNext: () => nextFromResult(), onGarage: () => enterGarage() })
+    /** While the result is up: the podium's middle (the cameras look at it). */
+    let ceremony: { focus: THREE.Vector3 } | null = null
+    let slipTimer = 0
+    const still = newControls()
+    /** Metres past the line the podium stands, its number plates toward the way the race runs. */
+    const PODIUM_ALONG = 18
+    /** The ↵ key's word for each lap. */
+    const lapKeys: Record<string, string> = { redMesa: 'Red Mesa', mars: 'Mars', moon: 'Moon' }
+    const racerOf = (id: number): RacerId | null => {
+        const index = seats.findIndex((seat) => seat.combatant.id === id)
+        if (index >= 0) return seatRacer(index)
+        const rival = rivals?.list.find((r) => r.combatant.id === id)
+        return rival ? rivalRacer(rival.cast.name) : null
+    }
+    const nameOf = (racer: RacerId | null) => (racer ? (career.names[racer] ?? racer) : '–')
+    const ordinal = (n: number) => `${n}${['st', 'nd', 'rd'][n - 1] ?? 'th'}`
+    /** Where ↵ goes: the cup's next lap (or with ?free, the next in the cup's order). */
+    /** Where a combatant stands in a list of racers (the end, if it isn't in it). */
+    const rank = (order: RacerId[], id: number): number => {
+        const racer = racerOf(id)
+        const at = racer ? order.indexOf(racer) : -1
+        return at < 0 ? order.length : at
+    }
+    const nextLap = () => (FREE && world ? cupLaps[((cupLaps as readonly string[]).indexOf(world.def.id) + 1) % cupLaps.length] : cupLap(career))
+
+    function startCeremony(rows: Classified[], summary: RaceSummary, result: RoundResult | null, was: Map<RacerId, number>, at: { cup: number; round: number; practice: boolean }) {
+        if (!world) return
+        combat.reset() // shots in the air gone, wrecks back on their wheels
+        const pose = world.track.poseAt(PODIUM_ALONG, 0, 0)
+        podium?.show(pose.position, pose.yaw)
+        ceremony = { focus: (podium?.focus ?? pose.position).clone() }
+        // The top three onto their steps (side by side on the road without a podium); the rest on the grid.
+        // After the cup's last round the steps are the cup's, as the slip's table is.
+        const cupOrder = result?.cupPayouts.length ? result.table.map((line) => line.racer) : null
+        const order = cupOrder ? [...rows].sort((a, b) => rank(cupOrder, a.id) - rank(cupOrder, b.id)) : rows
+        order.forEach((row, index) => {
+            const c = combat.combatants.find((x) => x.id === row.id)
+            if (!c) return
+            const place = index + 1
+            const target =
+                place <= 3 ? (podium?.stepPose(place) ?? world.track.poseAt(PODIUM_ALONG, [0, -4.2, 4.2][place - 1])) : world.gridPose(Math.min(place - 1, 7))
+            const seat = seatOf(c)
+            if (seat) seat.vehicle?.moveTo(target.position, target.yaw)
+            else rivals?.find(c)?.place(target, world.track)
+        })
+        // One view, in front of the podium looking back at it (and the arch behind it)
+        updateViews()
+        const facing = Math.atan2(Math.cos(pose.yaw), -Math.sin(pose.yaw))
+        for (const seat of seats) {
+            const cam = seat.camera
+            cam.setRoad(null)
+            cam.showroom = { heading: facing + 0.3, swayRange: 0.2 }
+            cam.theta = facing + 0.45
+            cam.phi = Math.PI * 0.44
+            cam.radius = 23
+            cam.lookHeight = 0.9
+        }
+        stage.setTilt(false)
+        stage.setViewDistance(0)
+        // The podium in the scene above the slip, left of the keys
+        stage.setFraming(-0.12, 0.3)
+        hud.setVisible(false)
+        setCameraPanel(false)
+        const data = slipData(rows, summary, result, was, at)
+        clearTimeout(slipTimer)
+        slipTimer = window.setTimeout(() => ceremony && slip.show(data), 900)
+    }
+
+    /** Off the podium (the grid, the paddock, the next lap). */
+    function endCeremony() {
+        clearTimeout(slipTimer)
+        if (!ceremony) return
+        ceremony = null
+        podium?.hide()
+        slip.hide()
+        stage.setFraming(0, 0)
+        for (const seat of seats) {
+            seat.camera.showroom = null
+            seat.camera.lookHeight = 0
+        }
+        updateViews()
+    }
+
+    function nextFromResult() {
+        if (!ceremony || !world) return
+        const next = nextLap()
+        if (next === world.def.id) return enterDrive() // nowhere else to go: this lap again
+        switchLap(next, true)
+    }
+
+    /** The slip's words and numbers, from the race's results, its tallies and what was paid. */
+    function slipData(rows: Classified[], summary: RaceSummary, result: RoundResult | null, was: Map<RacerId, number>, at: { cup: number; round: number; practice: boolean }): SlipData {
+        const lapName = world!.def.name
+        const final = !!result?.cupPayouts.length
+        const words = new Map(payouts(summary.tallies).map((p) => [p.racer, prizeWords(p, !!result)]))
+        const paid = new Map(result?.payouts.map((p) => [p.racer, p]) ?? [])
+        const leader = rows[0]
+        const gap = (row: Classified) =>
+            row.time !== null && leader?.time !== null && leader?.time !== undefined
+                ? row === leader
+                    ? formatTime(row.time, 2)
+                    : `+${(row.time - leader.time).toFixed(2)}`
+                : row.lapsDown > 0
+                  ? `+${row.lapsDown} ${row.lapsDown > 1 ? 'laps' : 'lap'}` // the projection is a guess this far back
+                  : `~+${(row.projected - (leader?.time ?? 0)).toFixed(1)}`
+        const seatNumber = (racer: RacerId | null) => (racer && /^p\d$/.test(racer) ? Number(racer.slice(1)) : null)
+        // The hero is your place; with more than one at the screen, the best placed player's (on the
+        // final, in the cup's table), and the corner under it is theirs too
+        const players = seats.map((_, i) => seatRacer(i))
+        const together = players.length > 1
+        const order = final && result ? result.table.map((line) => line.racer) : rows.map((row) => racerOf(row.id))
+        const heroRacer = together ? (order.find((racer): racer is RacerId => racer !== null && players.includes(racer)) ?? players[0]) : players[0]
+        const heroAt = order.indexOf(heroRacer)
+        const hero = ordinal(heroAt >= 0 ? heroAt + 1 : rows.length).toUpperCase()
+        const heroSeat = seats[players.indexOf(heroRacer)] ?? p1
+        const best = Math.min(...(summary.laps.get(heroSeat.combatant.id) ?? []))
+        let slipRows: SlipRow[]
+        let kicker = at.practice ? `${lapName} · practice` : `${lapName} · Cup ${at.cup} · round ${at.round + 1} of ${cupLaps.length}`
+        let axis = at.practice ? 'What they did · nothing paid' : 'Purse by place + bonuses'
+        let corner = { label: 'Best lap', value: Number.isFinite(best) ? formatTime(best, 2) : '–' }
+        if (final && result) {
+            // The cup's final: its table, places by round, points and the cup bonus
+            const bonus = new Map(result.cupPayouts.map((p) => [p.racer, p.total]))
+            slipRows = result.table.map((line, i) => ({
+                place: i + 1,
+                name: nameOf(line.racer),
+                seat: seatNumber(line.racer),
+                time: line.places.join(' · '),
+                prizes: [`${line.points} pts`, ...(bonus.has(line.racer) ? ['Cup bonus'] : [])],
+                total: bonus.get(line.racer) ?? null,
+            }))
+            kicker = `Cup ${at.cup} · final · ${cupLaps.map((id) => lapKeys[id] ?? id).join(', ')}`
+            axis = 'Places by round · cup points · bonus'
+            const trophies = vaultOf(career, heroRacer).trophies
+            corner = { label: 'Trophies · 1st · 2nd · 3rd', value: [1, 2, 3].map((place) => trophies.filter((t) => t.place === place).length).join(' · ') }
+        } else
+            slipRows = rows.map((row) => {
+                const racer = racerOf(row.id)
+                return {
+                    place: row.place,
+                    name: nameOf(racer),
+                    seat: seatNumber(racer),
+                    time: gap(row),
+                    prizes: (racer && words.get(racer)) || [],
+                    total: racer ? (paid.get(racer)?.total ?? null) : null,
+                    projected: !row.finished,
+                }
+            })
+        /** Where a player stands in the cup: its points and place, or its trophy on the final. */
+        const standing = (racer: RacerId) => {
+            const cupPrize = result?.cupPayouts.find((p) => p.racer === racer)
+            if (cupPrize) return `Trophy · Cup ${at.cup} · ${ordinal(cupPrize.place)}`
+            const line = result?.table.findIndex((l) => l.racer === racer) ?? -1
+            return `Cup pts ${result?.table[line]?.points ?? 0} · ${line === 0 ? 'leads' : ordinal(line + 1)}`
+        }
+        // Alone: your vault, prize by prize. Together: every player's vault, what it was and is.
+        let receipt: SlipData['receipt'] = null
+        let vaults: SlipData['vaults']
+        let note: string | undefined
+        const me = players[0]
+        const myPay = paid.get(me)
+        if (result && together) {
+            vaults = players.map((racer, i) => ({
+                seat: i + 1,
+                name: nameOf(racer),
+                paid: (paid.get(racer)?.total ?? 0) + (result.cupPayouts.find((p) => p.racer === racer)?.total ?? 0),
+                was: was.get(racer) ?? 0,
+                now: vaultOf(career, racer).cr,
+                foot: standing(racer),
+            }))
+        } else if (result && myPay) {
+            const lines: [string, number][] = myPay.prizes.map((prize) => [prizeLine(prize.id, prize.count, myPay.place), prize.amount])
+            const cupPrize = result.cupPayouts.find((p) => p.racer === me)
+            if (cupPrize) lines.push([`Cup bonus · ${ordinal(cupPrize.place)}`, cupPrize.total])
+            receipt = { title: 'Your vault', lines: lines.slice(-4), was: was.get(me) ?? 0, now: vaultOf(career, me).cr, foot: standing(me) }
+        } else if (FREE) note = 'Free garage (?free): every part open, nothing paid.'
+        else note = `Practice: the cup races ${maps[cupLap(career)]?.name ?? cupLap(career)} next. Nothing is paid here.`
+        const next = nextLap()
+        return {
+            kicker,
+            hero,
+            heroSeat: together ? players.indexOf(heroRacer) + 1 : null,
+            rows: slipRows,
+            axis,
+            receipt,
+            vaults,
+            note,
+            corner,
+            next: final ? `Cup ${career.cup.number}` : (lapKeys[next] ?? next),
+            skin: skinVars(p1.pick),
+        }
+    }
+    /** A racer's prizes in words, for the ladder (the purse goes without saying, but a paid round with nothing else says "Purse only"). */
+    function prizeWords(payout: Payout, paid: boolean): string[] {
+        const out = payout.prizes.flatMap((prize) => {
+            if (prize.id === 'wreck') return [prize.count > 1 ? `Wreck ×${prize.count}` : 'Wreck']
+            if (prize.id === 'fastestLap') return ['Fast lap']
+            if (prize.id === 'purse' || prize.id === 'cup') return []
+            return [prizeLabels[prize.id]]
+        })
+        return out.length || !paid ? out : ['Purse only']
+    }
+    /** A prize on the receipt. */
+    function prizeLine(id: Payout['prizes'][number]['id'], count: number, place: number): string {
+        if (id === 'purse') return `Purse · ${ordinal(place)}`
+        if (id === 'wreck') return count > 1 ? `Wrecks ×${count}` : 'Wreck'
+        return prizeLabels[id]
     }
 
     type Pose = { position: THREE.Vector3; yaw: number }
@@ -682,6 +1012,7 @@ async function start() {
 
     /** The paddock: car on the deck, showroom camera, builder open. Guests' cars leave the road. */
     function enterGarage() {
+        endCeremony()
         mode = 'garage'
         music.stop()
         autoQuality.settle() // a new view: new shaders compiling for a moment
@@ -784,7 +1115,7 @@ async function start() {
     let views: StageView[] = []
     function updateViews() {
         autoQuality.settle() // more views or fewer: a new load, and new shaders for a moment
-        const split = mode === 'drive' && seats.length > 1
+        const split = mode === 'drive' && seats.length > 1 && !ceremony
         views = split ? seats.map((seat) => ({ camera: seat.camera.camera, rect: { x: 0, y: 0, w: 1, h: 1 }, focus: seat.camera.focusPoint, reach: seat.camera.reach, tilt: seat.view === 'iso' })) : []
         refreshViews()
         stage.setViews(split ? views : null)
@@ -881,6 +1212,11 @@ async function start() {
     /** A player leaves (from the paddock): their pad goes back to P1, the keyboard is whole again. */
     function removeSeat(seat: Seat) {
         if (seat === p1) return
+        if (!FREE) {
+            leaveSeat(career, seats.indexOf(seat), seats.length) // the seats behind move up with their vaults
+            saveCareer(career)
+        }
+        if (bench === seat) void seatBench(p1)
         unrig(seat)
         seat.off.forEach((off) => off())
         seat.rumble.stop()
@@ -913,14 +1249,45 @@ async function start() {
     }
 
     /** The paddock's seats panel: who's in, in what, with what (a pad picked up shows next frame). */
-    const showSeats = () => seatsPanel.update(seats.map((seat) => ({ car: seat.car, source: seat.inputs.source, device: seat.inputs.device })))
+    const showSeats = () =>
+        seatsPanel.update(
+            seats.map((seat, i) => ({
+                car: seat.car,
+                source: seat.inputs.source,
+                device: seat.inputs.device,
+                bench: seats.length > 1 && seat === bench,
+                credits: FREE ? null : vaultOf(career, seatRacer(i)).cr,
+            })),
+        )
 
     /** A guest's pick changes (its pad's ← →, the panel's arrows): a car no one else has. */
     function stepGuestCar(seat: Seat, step: number) {
         if (seat === p1 || mode !== 'garage') return
+        if (seat === bench) return void selectCar(nextCar(seat.pick, step, seat)) // on the deck too
         seat.pick = nextCar(seat.pick, step, seat)
         seat.run?.setProfile(seat.pick)
         updateSeats()
+    }
+
+    /**
+     * A player touches the builder's keys: the bench is theirs. Their car comes onto the deck with
+     * their build, and the builder spends their vault. True when it changed hands (that press only
+     * takes the bench). Until their car is on the deck the builder's keys wait (`benchBusy`).
+     */
+    let benchBusy = false
+    function takeBench(seat: Seat): boolean {
+        if (bench === seat || mode !== 'garage' || !seats.includes(seat)) return false
+        void seatBench(seat)
+        return true
+    }
+    /** The bench to `seat`: its car onto the deck. The last swap asked for clears `benchBusy`. */
+    function seatBench(seat: Seat): Promise<void> {
+        bench = seat
+        benchBusy = true
+        showSeats()
+        return selectCar(seat.car, true).finally(() => {
+            if (bench === seat) benchBusy = false
+        })
     }
 
     /** Guests' cars onto the grid (built from their picks' saved builds); the race waits for them. */
@@ -931,7 +1298,7 @@ async function start() {
             seats.map(async (seat) => {
                 if (seat === p1 || seat.rig?.car === seat.pick) return
                 unrig(seat)
-                const rig = await rigCar(physics, stage.scene, seat.combatant, seat.pick, loadBuild(seat.pick), startPose(seat))
+                const rig = await rigCar(physics, stage.scene, seat.combatant, seat.pick, carBuild(seat.pick, seats.indexOf(seat)), startPose(seat))
                 if (token !== rigging || mode !== 'drive' || !seats.includes(seat) || seat.rig) return rig.dispose()
                 seat.rig = rig
                 combat.add(seat.combatant)
@@ -983,6 +1350,12 @@ async function start() {
 
     /** Out of the tent: onto the grid (a lap) or the proving start tile. Guests' cars join it. */
     function enterDrive() {
+        if (bench !== p1) {
+            // P1's car back on the deck (it's the one that races), then out
+            void seatBench(p1).then(() => bench === p1 && carId === p1.pick && enterDrive())
+            return
+        }
+        endCeremony()
         mode = 'drive'
         autoQuality.settle()
         camera.showroom = null
@@ -1009,7 +1382,7 @@ async function start() {
     }
 
     void mountArms()
-    if (lapSwitch) builder.setCategory('lap') // back from a lap switch: on the lap step
+    if (lapSwitch) builder.setCategory(lapSwitch.shop ? 'tire' : 'lap') // back from a lap switch: on the lap step (from a result: the shop)
     restoreSeats()
     updateSeats()
     if (mode === 'garage') enterGarage()
@@ -1045,9 +1418,18 @@ async function start() {
 
     inputs.events.on('action', (name, state) => {
         if (!state.active) return
+        // The result's up: ↵ / ✕ on, G the paddock; the car stays parked (sound keys still work)
+        if (ceremony && !['mute', 'voices', 'music', 'time'].includes(name)) return seatAction(p1, name)
+        // In the paddock P1's car keys are the bench's: the first press takes it back
+        const benchKeys = ['nextVehicle', 'nextTire', 'previousTire', 'buy', 'left', 'right', 'forward', 'backward']
+        if (mode === 'garage' && benchKeys.includes(name) && (takeBench(p1) || benchBusy)) return
         if (name === 'nextVehicle') return void selectCar(nextCar(carId, 1, p1))
-        if (name === 'nextTire') return setBuild({ tire: tireOrder[(tireOrder.indexOf(build.tire) + 1) % tireOrder.length] })
-        if (name === 'previousTire') return setBuild({ tire: tireOrder[(tireOrder.indexOf(build.tire) - 1 + tireOrder.length) % tireOrder.length] })
+        if (name === 'nextTire' || name === 'previousTire') {
+            // T / [ ]: the next tyre you own (all of them with ?free)
+            const mine = tireOrder.filter((id) => owns(benchVault(), carId, 'tire', id))
+            const step = name === 'nextTire' ? 1 : -1
+            return setBuild({ tire: mine[(mine.indexOf(build.tire) + step + mine.length) % mine.length] })
+        }
         if (name === 'respawn') return void (padJoin() || respawn())
         if (name === 'mute') return hud.notice(combat.sfx.toggleMute() ? 'SOUND OFF' : 'SOUND ON')
         if (name === 'voices') return hud.notice(combat.sfx.toggleVoices() ? 'VOICES ON' : 'VOICES OFF')
@@ -1067,7 +1449,8 @@ async function start() {
                 else addSeat({ keys: 'right', pad: null })
                 return
             }
-            // The builder takes the arrows; Enter / G leave the tent
+            // The builder takes the arrows; Enter / G leave the tent; B buys (and sells)
+            if (name === 'buy') return builder.trade()
             if (name === 'left') stepCard(-1)
             if (name === 'right') stepCard(1)
             if (name === 'forward') builder.stepCategory(-1)
@@ -1080,13 +1463,18 @@ async function start() {
 
     // The pad's left stick steps the paddock's menus as the arrows do (it repeats while held)
     inputs.events.on('nav', (direction) => {
-        if (mode !== 'garage') return
+        if (mode !== 'garage' || takeBench(p1) || benchBusy) return
         if (direction === 'left' || direction === 'right') stepCard(direction === 'left' ? -1 : 1)
         else builder.stepCategory(direction === 'up' ? -1 : 1)
     })
 
     /** On the road, any seat's own buttons: its car, its camera, and the race's start, restart and garage. */
     function seatAction(seat: Seat, name: string) {
+        if (ceremony) {
+            if (name === 'restart' || name === 'accept') nextFromResult()
+            else if (name === 'garage') enterGarage()
+            return
+        }
         const car = seat.vehicle
         if (name === 'garage') return enterGarage()
         if (name === 'restart') return race?.state === 'grid' ? arm() : restart()
@@ -1099,15 +1487,23 @@ async function start() {
     }
 
     /**
-     * A guest's buttons. In the paddock: ← → (or the stick) picks its car, ✕ / Options goes racing,
-     * and a pad's Create / View leaves. On the road: as P1's.
+     * A guest's buttons. In the paddock they work the builder as P1's do: the first press takes the
+     * bench (their car onto the deck, their vault in the shop), then ← → fit or try a card, ↑ ↓ the
+     * category, □ / X (, on the arrows' half) buys and sells. ✕ / Options goes racing, and a pad's
+     * Create / View leaves. On the road: as P1's.
      */
     function listenGuest(seat: Seat) {
+        const bench = (act: () => void) => {
+            if (takeBench(seat) || benchBusy) return
+            act()
+        }
         seat.off.push(
             seat.inputs.events.on('action', (name, state) => {
                 if (!state.active || !seats.includes(seat)) return
                 if (mode !== 'garage') return seatAction(seat, name)
-                if (name === 'left' || name === 'right') return stepGuestCar(seat, name === 'left' ? -1 : 1)
+                if (name === 'left' || name === 'right') return bench(() => stepCard(name === 'left' ? -1 : 1))
+                if (name === 'forward' || name === 'backward') return bench(() => builder.stepCategory(name === 'forward' ? -1 : 1))
+                if (name === 'buy') return bench(() => builder.trade())
                 if (name === 'accept' || name === 'restart') return enterDrive()
                 if (name === 'respawn' && seat.inputs.source.pad !== null) {
                     removeSeat(seat)
@@ -1115,7 +1511,9 @@ async function start() {
                 }
             }),
             seat.inputs.events.on('nav', (direction) => {
-                if (mode === 'garage' && (direction === 'left' || direction === 'right')) stepGuestCar(seat, direction === 'left' ? -1 : 1)
+                if (mode !== 'garage') return
+                if (direction === 'left' || direction === 'right') bench(() => stepCard(direction === 'left' ? -1 : 1))
+                else bench(() => builder.stepCategory(direction === 'up' ? -1 : 1))
             }),
         )
     }
@@ -1125,6 +1523,7 @@ async function start() {
     const parked: VehicleControls = { accelerating: 0, steering: 0, braking: 1, boosting: 0, suspensions: ['low', 'low', 'low', 'low'] }
     /** A seat's controls this frame: its driver's, held on the grid, or a cruise after its flag. */
     const controls = (seat: Seat = p1): VehicleControls => {
+        if (ceremony) return still // parked on the podium (or the grid) while the result is up
         const pressed = seat.player.controls
         if (mode === 'garage') {
             parked.suspensions = pressed.suspensions // hydraulics still work: show off the shocks
@@ -1161,7 +1560,7 @@ async function start() {
         }
     })
     /** Lights green and out of the tent: the weapons are live. */
-    const fighting = () => mode === 'drive' && !race?.holding
+    const fighting = () => mode === 'drive' && !race?.holding && !ceremony
     ticker.on(Phase.player, () => {
         for (const seat of seats) {
             seat.player.update()
@@ -1179,7 +1578,7 @@ async function start() {
             // The road's relief in the hands (?relief): washboard buzzes the light motor, holes thump
             if (mode === 'drive' && seat.vehicle.reliefRate) seat.rumble.add(seat.vehicle.reliefRate * 0.4, seat.vehicle.reliefRate * 0.9)
         }
-        rivals?.updatePre(ticker, mode !== 'drive' || !!race?.holding, fighting())
+        rivals?.updatePre(ticker, mode !== 'drive' || !!race?.holding || !!ceremony, fighting())
     })
     ticker.on(Phase.physics, () => physics.step(ticker.deltaScaled))
     ticker.on(Phase.vehiclePost, () => {
@@ -1203,7 +1602,7 @@ async function start() {
         if (world?.dust && mode === 'drive') for (const car of cars) world.dust.kick(car, ticker.delta)
         // ?trail: every car's tyres mark the road
         if (world?.track.marks && mode === 'drive') for (const car of cars) world.track.marks.record(car.wheels, car.slide)
-        if (mode === 'drive' && world && race && standings) {
+        if (mode === 'drive' && world && race && standings && !ceremony) {
             for (const seat of driving()) if (seat.run) standings.track(seat.combatant.id, seat.run.distance, ticker.elapsed)
             rivals?.list.forEach((rival) => standings.track(rival.combatant.id, rival.distance(world.track), ticker.elapsed))
             race.classify([...seats, ...(rivals?.list ?? [])].map(({ combatant }) => ({ id: combatant.id, progress: standings.progressOf(combatant.id) })))
@@ -1225,7 +1624,7 @@ async function start() {
         combat.sfx.slide(mode === 'drive' ? slide : 0, ground)
         const sounds: CarSound[] = []
         for (const seat of driving()) if (seat.voice) sounds.push({ vehicle: seat.vehicle, controls: controls(seat), profile: seat.voice, player: true })
-        if (mode === 'drive') rivals?.list.forEach((rival) => sounds.push({ vehicle: rival.vehicle, controls: rival.controls, profile: rivalVoice(rival.cast.car), player: false }))
+        if (mode === 'drive') rivals?.list.forEach((rival) => sounds.push({ vehicle: rival.vehicle, controls: rival.controls, profile: rivalVoice(rival), player: false }))
         carAudio.update(sounds, driving().map((seat) => seat.vehicle), cameraRight.setFromMatrixColumn(stage.camera.matrixWorld, 0), mode === 'drive', ticker.delta)
         music.update()
     })
@@ -1233,6 +1632,7 @@ async function start() {
         for (const seat of driving()) seat.visual.update(controls(seat), ticker)
         rivals?.updateVisuals(ticker)
         combat.updateVisuals(ticker.delta)
+        podium?.update(ticker.delta)
     })
     ticker.on(Phase.camera, () => {
         stage.updateFraming(ticker.delta)
@@ -1240,7 +1640,7 @@ async function start() {
             const cam = seat.camera
             cam.look(seat.inputs.look.x, seat.inputs.look.y, ticker.delta)
             cam.boost = mode === 'drive' ? seat.vehicle.boostLevel : 0
-            cam.update(seat === p1 ? cameraTarget(ticker.delta) : seat.vehicle.position, ticker.delta, seat.travel)
+            cam.update(ceremony ? ceremony.focus : seat === p1 ? cameraTarget(ticker.delta) : seat.vehicle.position, ticker.delta, seat.travel)
         }
         stage.followShadow(mode === 'drive' ? camera.focusPoint : vehicle.position, stage.camera, mode === 'drive' ? camera.reach : undefined)
     })
@@ -1275,10 +1675,15 @@ async function start() {
             rcng: {
                 stage, physics, vehicle, visual, player, ticker, world, race, camera, builder, livery, tent: paddock,
                 combat, rivals, me, arms, hud, standings, carAudio, music, announcer, reactions, raceCalls, inputs, rumble,
-                seats, addSeat, removeSeat, stepGuestCar,
+                seats, addSeat, removeSeat, stepGuestCar, takeBench,
+                get bench() { return bench },
+                get carId() { return carId },
                 selectCar, setBuild, enterGarage, enterDrive, showBay, fitCheck,
+                career, tally, slip, startCeremony, endCeremony, nextFromResult,
                 get build() { return build },
                 get mode() { return mode },
+                get podium() { return podium },
+                get ceremony() { return ceremony },
             },
         })
     }

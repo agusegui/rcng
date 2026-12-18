@@ -38,6 +38,7 @@ export type ActionName =
     | 'voices'
     | 'music'
     | 'time'
+    | 'buy'
     | 'accept'
     | 'players'
     | 'settings'
@@ -97,6 +98,9 @@ const bindings: Record<ActionName, Binding> = {
     players: { keys: ['KeyP'] },
     // The camera panel on the road (CameraPanel): orbit the live view to set it
     settings: { keys: ['Escape'] },
+    // The paddock's shop: buy the card you're on, or sell the fitted part (twice). It's each half's
+    // brake key (B, or , on the arrows' half), as □ / X is the brake on the road
+    buy: { keys: ['KeyB'], buttons: [2] },
 }
 
 /** Which keys a seat reads: the whole keyboard, one half of it (two on one keyboard), or none. */
@@ -109,11 +113,11 @@ export interface InputSource {
     pad: 'free' | number | null
 }
 
-/** A car's own controls: these follow the seat. Everything else (Enter, G, M, V…) is P1's alone. */
+/** A car's own controls, and the paddock's buy: these follow the seat. Everything else (Enter, G, M, V…) is P1's alone. */
 const seatActions = new Set<ActionName>([
     'forward', 'backward', 'left', 'right', 'boost', 'brake', 'driveMode', 'jump', 'respawn',
     'hydraulicsFrontLeft', 'hydraulicsFrontRight', 'hydraulicsBackLeft', 'hydraulicsBackRight',
-    'fireGun', 'fireRockets', 'dropBomb', 'camera',
+    'fireGun', 'fireRockets', 'dropBomb', 'camera', 'buy',
 ])
 
 /** The keyboard's two halves: a hand on WASD with F E Q beside it, a hand on the arrows with J K L. */
@@ -122,12 +126,12 @@ const halves: Record<'left' | 'right', Partial<Record<ActionName, string[]>>> = 
         forward: ['KeyW'], backward: ['KeyS'], left: ['KeyA'], right: ['KeyD'],
         boost: ['ShiftLeft'], brake: ['KeyB', 'ControlLeft'], driveMode: ['KeyX'], jump: ['Space'], respawn: ['KeyR'],
         hydraulicsFrontLeft: ['Digit2'], hydraulicsFrontRight: ['Digit3'], hydraulicsBackLeft: ['Digit1'], hydraulicsBackRight: ['Digit4'],
-        fireGun: ['KeyF'], fireRockets: ['KeyE'], dropBomb: ['KeyQ'], camera: ['KeyC'],
+        fireGun: ['KeyF'], fireRockets: ['KeyE'], dropBomb: ['KeyQ'], camera: ['KeyC'], buy: ['KeyB'],
     },
     right: {
         forward: ['ArrowUp'], backward: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'],
         boost: ['ShiftRight', 'KeyI'], brake: ['Comma'], driveMode: ['KeyO'], jump: ['KeyU'], respawn: ['Slash'],
-        fireGun: ['KeyJ'], fireRockets: ['KeyK'], dropBomb: ['KeyL'], camera: ['Period'],
+        fireGun: ['KeyJ'], fireRockets: ['KeyK'], dropBomb: ['KeyL'], camera: ['Period'], buy: ['Comma'],
     },
 }
 

@@ -106,13 +106,17 @@ pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 | Start the lights / restart from the grid | Enter (or throttle at the grid) | Options (Menu) |
 | Paddock ↔ race | G; Enter or the Race button leaves the tent | touchpad click (none on Xbox); ✕ (A) or Options leaves the tent |
 | In the paddock: fit the previous / next part (on the LAP step: load the previous / next lap), previous / next category | ← → / ↑ ↓ (or A D / W S) | left stick (repeats while held) or d-pad |
+| In the paddock: buy the part in focus; on a fitted part, sell it (press twice) | B (P2 on the arrows: ,) | □ (X) |
+| On the podium: the next cup lap / the paddock | Enter / G | Options (Menu) / touchpad click |
 | Road camera: isometric (default) / chase | C (remembered) | L3 (click the left stick) |
 | Look round / zoom camera | drag (eases back) / wheel (kept) | right stick (eases back when let go) |
 | Camera panel: set the road camera by orbiting it (remembered) | Esc | |
 
 **Pads.** Any pad the browser maps to the standard layout works: the DualSense, the DualShock 4, Xbox pads and most Bluetooth pads, in Chrome, Edge or Safari. Pair it with the Mac first; the browser shows it to the game at the first button press. Firefox leaves some pads unmapped, and the pod then says `PAD: TRY CHROME`. The pad touched last drives, and the key strip on the grid draws its buttons: the PlayStation's symbols on a Sony pad, Xbox letters on any other. Rumble (Chrome, Edge, Safari) follows the camera's shake (shots, rockets, blasts, rams), plus hits taken, landings and the 2H / 4L clunk. It only runs while the pad is driving. A pad press can't start the browser's audio, so a pad-only player sees `CLICK FOR SOUND` until they click once. Tuning (deadzone, steering curve, look speed, rumble) is in `src/data/pad.ts` and live under **Pad** in `?debug`.
 
-**Split screen.** Two to four players share one screen, with no server. In the paddock, P (or the `+ P2` chip, bottom left) adds a driver on the keyboard's right half. P1 then drives from the left half. A pad joins with its Select button (Create on a PlayStation pad, View on an Xbox pad). Each guest's chip has ‹ › to pick a car no one else has (its pad's d-pad or stick does the same) and × to leave (a pad leaves with Select). The seats last the browser tab. The field is always four cars, so each player takes a rival's place on the grid. Each player has their own view, pod, key strip, camera (iso or chase), lap, sectors and respawn. The race ends once every player has the flag, or 30 s after the first one does. Enter, G, M, N, H, V and T stay with P1; a guest's pad can also start, restart and go back to the paddock.
+**Split screen.** Two to four players share one screen, with no server. In the paddock, P (or the `+ P2` chip, bottom left) adds a driver on the keyboard's right half. P1 then drives from the left half. A pad joins with its Select button (Create on a PlayStation pad, View on an Xbox pad). Each guest's chip has ‹ › to pick a car no one else has and × to leave (a pad leaves with Select). Each chip shows the player's vault. The seats last the browser tab. The field is always four cars, so each player takes a rival's place on the grid. Each player has their own view, pod, key strip, camera (iso or chase), lap, sectors and respawn. The race ends once every player has the flag, or 30 s after the first one does. Enter, G, M, N, H, V and T stay with P1; a guest's pad can also start, restart and go back to the paddock.
+
+**The bench.** The paddock's builder and the car on its deck belong to one player at a time. Whoever touches the builder's keys (← → ↑ ↓, the stick, or buy) takes the bench. That first press only hands it over: their car rolls onto the deck with their build, the builder wears their car's skin, and the vault well shows their tag, credits and buy key. After that their keys work the builder exactly as P1's do: they pick their car on the car step and fit, try, buy and sell parts. Their chip reads AT THE BENCH. The bench goes back to P1 before every race, and to P1 when the player at it leaves.
 
 | Split keyboard | P1, left half | P2, right half |
 |---|---|---|
@@ -167,6 +171,32 @@ The stock engine (first block, street cams, first intake) is the identity, so a 
 **Picking the lap.** The builder's steps are 01 LAP, 02 CAR, 03 PARTS, 04 RACE. The LAP step's cards are the laps. Each shows its outline from above (with a break where the Moon's rift leaves no road), how the current build fits it against stock, and this car's best lap there. The loaded lap wears the red ring. Hovering a lap scores the build against it on the sheet. Picking one (click, or ← →) remembers it (`rcng.map`) and reloads into that world's paddock under a short dark curtain with the lap's name, then reopens on the LAP step with the same car. A world isn't swapped in place, because its terrain, colliders, race and the HUD's map are all built for one lap; a fresh page builds the next one in under a second. `?map=` still picks a lap for one visit without saving it, and a pick made from such an address keeps the address in step.
 
 The build sheet's **lap fit** is a heuristic, not a simulation. It weighs each terrain rating by how much of the lap is tarmac, dirt, whoops, sand and mud (`Track.mix()`), relative to the stock build. On Red Mesa, which is a third tarmac, the diesel nets about ±0% and the coilovers about +7%. On a muddier map the ranking would change.
+
+## The cup
+
+Each car is bought, so every race is worth something. Money and the cup's rules live in `src/data/economy.ts`, which is the schema the rest reads.
+
+**The cup is three rounds:** Red Mesa, then Mars, then the Moon, one race each. Every racer, rivals included, starts with a vault of 2,500 cr. After a race each racer is paid on their own:
+
+| Prize | Credits |
+|---|---|
+| Purse, by place (1st to 4th) | 3,000 · 2,000 · 1,400 · 1,000 |
+| Each wreck dealt | 300 |
+| First blood (the race's first wreck) | 500 |
+| Fastest lap | 600 |
+| Clean race (never wrecked) | 400 |
+
+Places also score cup points (10 · 6 · 4 · 2). After the Moon, the cup's top three take a bonus (5,000 · 3,000 · 2,000) and a trophy, and the next cup starts with the vaults as they are. Only the lap the cup is on pays. Any other lap is practice: the slip shows what everyone did, and nothing is paid.
+
+**Parts are owned per car.** The stock part in each slot is free and always fitted when nothing else is. In the paddock, a card you don't own shows its price. Stepping onto it (← → or a click) puts it in focus and tries it on, and its readout offers `B BUY` in the car's lamp colour, or `NEED` and how much is missing. B (or a second click) buys and fits it. A part you own is fitted at no cost. B on a fitted part arms `B SELL +N?` (half the price back), and a second B sells it and puts the stock part back. The vault, the cup and the round sit at the top of the build sheet.
+
+**Rivals earn and buy too.** At the start and after each race, each rival works down its own list (`rivalPlan`): its signature weapons and armour, cheapest first, then engine, turbo and shocks. It buys for as long as its vault covers the next part. When it can't, it saves for that part instead of skipping to a cheaper one. What it owns is what it races next.
+
+**The podium.** When the race ends, the top three are set on a pallet podium 18 m past the line, the rest on the grid, and confetti fires from its tyre stacks. After the Moon, the steps go to the cup's top three, not the race's. The camera holds on it above the result slip: your place, the ladder (gap, what each racer did, what they were paid), and your vault's receipt counting up from what it was. On the cup's last round the ladder shows each racer's places by round, their points and their cup bonus, and the corner keeps your trophies. Enter takes you to the next cup lap's paddock, opened on the parts. G goes to this lap's paddock.
+
+The podium is a Blender set like the start arches (`art/podium/build_podium.py`, `public/models/sets/podium.glb`, 3,084 tris). Markers give each step's deck, the step and tyre colliders, and the confetti spouts.
+
+Every player at the screen has a vault of their own (`p1` to `p4`). Each is paid like anyone, shops at the bench, and races what their vault owns, so a cup compounds for everyone. With more than one player, the slip's hero is the best-placed player's place, with their stamp, and the receipt becomes one line per player: their car, what they were paid, where they stand in the cup, and their credits counting up. A vault belongs to the player, not the seat number. When a player leaves, the seats behind move up with their vaults, cup points and places, and the leaver's record waits in the back seat for whoever joins next. The career is kept in `rcng.cup`. `?free` turns the economy off: every part is open, the old free builds (`rcng.build.<car>`) apply, and races pay nothing.
 
 ## The HUD
 
@@ -389,17 +419,17 @@ Maps are data (`MapDef`). `World` builds the track spline and road, a heightfiel
 src/core       ticker (folio timing), inputs (keys + pads), rumble, emitter, maths, flags (the look's switches)
 src/physics    Rapier world + surfaces, VehiclePhysics (folio PhysicsVehicle port)
 src/vehicle    Player (input → controls), rigCar (a split-screen guest's car, whole from its build), VehicleVisual (+ hood), CarLamps (headlights), SuspensionRig, PartsVisual (engine + turbo in the bay), Plumbing (headers, pipes, tips), fitCheck (dev), Livery (runtime repaint), asset loading, placeholders
-src/world      World (map engine entry), Tent (the paddock), sets (each lap's start arch and paddock, from its set kit), Dust (puffs, spray, foam and the haze they leave), noise, TestTrack (?map=proving)
+src/world      World (map engine entry), Tent (the paddock), sets (each lap's start arch and paddock, from its set kit), Podium (the cup's podium and its confetti), Dust (puffs, spray, foam and the haze they leave), noise, TestTrack (?map=proving)
 src/world/map  types (MapDef), Track, Terrain, Scenery; the look: groundLook + groundNoise (terrain detail, wet banks), trail, relief, TrackMarks (tyre marks), waterLook
 src/world/maps index (the lap registry), laps (each lap's outline, length and mix for the garage, without building it), redMesa — the first lap, mars — Mars Crater Run, moon — Moon Rift Run
-src/race       Race — the start, the clock, the flag; LapRun — one player's laps, gates, sectors and best lap; Standings — every car's progress, the running order, time gaps; RaceCalls — the lap announcer and the running order's calls; PaceNotes — the lap as rally calls
+src/race       Race — the start, the clock, the flag; LapRun — one player's laps, gates, sectors and best lap; Standings — every car's progress, the running order, time gaps, lap times; Tally — the race's wrecks, first blood and fastest lap for the purse; RaceCalls — the lap announcer and the running order's calls; PaceNotes — the lap as rally calls
 src/render     Stage (WebGPU renderer, lights, shadows, sky), FollowCamera (isometric, chase, showroom, shake), cameraViews (the road views' settings), Look (post), quality (the tiers and Auto), DayCycle (day and night), air (lamps and dust, shared), soft (soft particle edges)
 src/combat     Combat (weapons, rounds, bombs, blasts, damage, wrecks), Combatant, ArmsVisual (the arsenal on a car), Rivals (AI cars), Fx (tracers, smoke, sparks, folio fireballs), Sfx (WebAudio, and the voices' lines), Announcer (kill callouts), Reactions (the fight's moments for the voices)
 src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the engine hum, whine and tyre synth, on the audio thread), hall (the reverb), VoiceSpace (the room and echoes the voices play in; the clips in voice/), Music (the radio: each lap's station; the files in music/)
 src/ui/kit     the dash kit: tokens.css (grid, radii, type, depth), skins (per car, with its pod palette), Sheet (SVG at 1:1), Eye, Tach, Pixels, ModeSwitch, Cells, CountWindow, icons, housings
 src/ui/hud     Hud (assembly), signals (engine → HUD contract), modules (housings, slots, layouts), Pod + podModules, Nav (pace-note route), Console + consoleModules, TrackMap, WorldLayer (tags, lock, marker), messages, layout (1–4 seats), KeyStrip, Gallery (?ui=kit)
-src/ui         Builder (paddock, in the car's skin; its LAP step and QUALITY dock), CameraPanel (Esc on the road), SeatsPanel (split screen's players), Curtain (the lap switch's), Debug
-src/data       vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), reactions (what the voices say, and when), music (each lap's song, the radio's songs and their shapes, the mix), pad (sticks, rumble), parts, arsenal, paint, build — the game's tuning lives here
+src/ui         Builder (paddock, in the car's skin; its LAP step, QUALITY dock and the shop), ResultSlip (the podium's result: ladder, prizes, vault), CameraPanel (Esc on the road), SeatsPanel (split screen's players), Curtain (the lap switch's), Debug
+src/data       economy (the cup: vaults, prices, prizes, points, rivals' shopping), vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), reactions (what the voices say, and when), music (each lap's song, the radio's songs and their shapes, the mix), pad (sticks, rumble), parts, arsenal, paint, build — the game's tuning lives here
 art/           refs, palette, Blender build scripts (cars, rig, tyres, engines, arsenal), raw exports, .blend
 ```
 

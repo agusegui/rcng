@@ -1,7 +1,8 @@
 // Split screen's seats, in the paddock: a chip per player at the screen, in their colour, with the car
-// they'll race and what they drive with. P1's car is the garage's; a guest's chip has arrows for its
-// car (its pad's ← → do the same) and an × to leave. The last chip adds a player on the keyboard's
-// right half (as P does), and says a pad joins with its Select (Xbox View, PlayStation Create).
+// they'll race, their vault and what they drive with. The bench (the builder and the car on the
+// deck) is one player's at a time: their chip is lit, and anyone takes it by touching the builder's
+// keys. A guest's chip has arrows for its car and an × to leave. The last chip adds a player on the
+// keyboard's right half (as P does), and says a pad joins with its Select (Xbox View, PlayStation Create).
 
 import type { Device, InputSource } from '../core/Inputs'
 import type { VehicleId } from '../data/vehicles'
@@ -12,6 +13,10 @@ export interface SeatInfo {
     car: VehicleId
     source: InputSource
     device: Device
+    /** At the bench: the builder and the deck are theirs. */
+    bench: boolean
+    /** Their vault's credits (null: ?free, nothing to spend). */
+    credits: number | null
 }
 
 export interface SeatsHandlers {
@@ -70,10 +75,11 @@ export class SeatsPanel {
     private chip(seat: SeatInfo, i: number): string {
         const guest = i > 0
         const arrows = (act: string, glyph: string) => `<button class="seats-step" data-act="${act}" data-seat="${i}" aria-label="${act === 'prev' ? 'Previous' : 'Next'} car">${glyph}</button>`
-        return `<div class="seats-chip" style="--seat:${playerColors[i]}">
+        return `<div class="seats-chip${seat.bench ? ' is-bench' : ''}" style="--seat:${playerColors[i]}">
             <b class="seats-tag">P${i + 1}</b>
             ${guest ? arrows('prev', '‹') : ''}<span class="seats-car">${skins[seat.car].name}</span>${guest ? arrows('next', '›') : ''}
-            <em class="seats-with">${withLabel(seat)}</em>
+            ${seat.credits === null ? '' : `<span class="seats-cr">${seat.credits.toLocaleString('en-US')} cr</span>`}
+            <em class="seats-with">${seat.bench ? 'AT THE BENCH' : withLabel(seat)}</em>
             ${guest ? `<button class="seats-leave" data-act="leave" data-seat="${i}" aria-label="Leave">×</button>` : ''}
         </div>`
     }

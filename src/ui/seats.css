@@ -95,3 +95,19 @@
 .seats-leave:hover {
     color: #f2f0e8;
 }
+
+/* Their vault, in the LCD print */
+.seats-cr {
+    font: 900 10px / 10px var(--font-lcd);
+    color: #f2f0e8;
+}
+
+/* At the bench: the builder and the deck are theirs; the chip is lit in their colour */
+.seats-chip.is-bench {
+    box-shadow: var(--depth), inset 0 0 0 2px var(--seat), 0 0 0 2px var(--seat);
+}
+
+.seats-chip.is-bench .seats-with {
+    color: var(--seat);
+    filter: brightness(1.35);
+}

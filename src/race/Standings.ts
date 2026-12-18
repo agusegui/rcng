@@ -138,6 +138,20 @@ export class Standings {
         return then === null ? null : Math.max(0, behind.time - then)
     }
 
+    /** A car's laps so far, line to line (seconds): the first starts as it crosses the line off the grid. */
+    lapTimes(id: number, laps: number): number[] {
+        const entry = this.entries.get(id)
+        const out: number[] = []
+        if (!entry) return out
+        for (let k = 1; k <= laps; k++) {
+            const from = this.timeAt(entry, (k - 1) * this.length)
+            const to = entry.furthest >= k * this.length ? this.timeAt(entry, k * this.length) : null
+            if (from === null || to === null) break
+            out.push(to - from)
+        }
+        return out
+    }
+
     private timeAt(entry: Entry, progress: number): number | null {
         const m = Math.floor(progress)
         const a = entry.reached[m + this.origin]
