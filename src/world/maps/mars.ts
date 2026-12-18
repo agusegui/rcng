@@ -181,4 +181,6 @@ export const mars: MapDef = {
     },
     // In the infield beside the start straight, among the habitat domes
     paddock: { distance: 14, side: -1, offset: 19 },
+    // A tube arch in base white and orange, and a rover bay under a half-tunnel hangar
+    sets: { url: '/models/sets/mars.glb', glow: 1.2 },
 }

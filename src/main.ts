@@ -51,6 +51,7 @@ import { redMesa } from './world/maps/redMesa'
 import { Tent } from './world/Tent'
 import { TestTrack } from './world/TestTrack'
 import { World } from './world/World'
+import { loadSetKit } from './world/sets'
 
 // ?map=mars → Mars Crater Run; ?map=proving → the 3×3 surface test grid from slice 1.
 // Default: the lap last picked in the garage's lap step, else Red Mesa. `?map=` isn't saved.
@@ -125,13 +126,15 @@ async function start() {
     const app = document.querySelector<HTMLElement>('#app')!
     // ?ui=kit: the HUD kit on a bench (every skin, fake signals), no game
     if (params.get('ui') === 'kit') return void import('./ui/hud/Gallery').then(({ showGallery }) => showGallery(app))
-    const [stage, physics] = await Promise.all([Stage.create(app), Physics.create()])
+    const def = MAP === 'proving' ? null : (maps[MAP] ?? redMesa)
+    // The lap's set kit (start arch, paddock) loads alongside the renderer, so the world stands whole at once
+    const [stage, physics, sets] = await Promise.all([Stage.create(app), Physics.create(), loadSetKit(def?.sets?.url)])
 
     const ticker = new Ticker()
     const inputs = new Inputs()
     const player = new Player(inputs)
 
-    const world = MAP === 'proving' ? null : new World(maps[MAP] ?? redMesa, physics, stage)
+    const world = def ? new World(def, physics, stage, sets) : null
     if (!world) new TestTrack(physics, stage.scene)
     // The paddock: on a map it's placed by the MapDef; on the proving grid it sits on the start tile
     let tent = world?.tent ?? null

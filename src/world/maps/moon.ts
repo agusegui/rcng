@@ -196,4 +196,6 @@ export const moon: MapDef = {
     },
     // Among the base's domes, north of the start straight
     paddock: { distance: 14, side: 1, offset: 19 },
+    // A truss across two landers, and a service pad walled with sandbags under floodlights
+    sets: { url: '/models/sets/moon.glb', glow: 2 },
 }

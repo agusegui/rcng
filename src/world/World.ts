@@ -18,6 +18,7 @@ import { Scenery } from './map/Scenery'
 import { Terrain } from './map/Terrain'
 import { Track } from './map/Track'
 import type { FlatPad, MapDef } from './map/types'
+import type { SetKit } from './sets'
 import { Tent } from './Tent'
 
 export class World {
@@ -32,7 +33,8 @@ export class World {
     /** Milliseconds spent building, for the debug panel. */
     readonly buildTime: number
 
-    constructor(readonly def: MapDef, physics: Physics, stage: Stage) {
+    /** `sets`: the lap's set kit (loadSetKit), its start arch and paddock; null builds the procedural ones. */
+    constructor(readonly def: MapDef, physics: Physics, stage: Stage, sets: SetKit | null = null) {
         const started = performance.now()
         this.group.name = `map:${def.id}`
         this.track = new Track(def.track, physics, def.seed)
@@ -43,11 +45,11 @@ export class World {
         this.terrain = new Terrain(def.terrain, this.track, def.seed, physics, pads)
         // ?trail: the trail's meshes ease onto the terrain, so they wait for it
         this.track.dress(this.terrain, physics)
-        this.scenery = new Scenery(def, this.track, this.terrain, physics, pads)
+        this.scenery = new Scenery(def, this.track, this.terrain, physics, pads, sets?.get('arch') ?? null)
 
         this.group.add(this.terrain.mesh, this.terrain.skirt, this.track.group, this.scenery.group)
         if (paddock) {
-            this.tent = new Tent(physics, paddock.position, paddock.yaw)
+            this.tent = new Tent(physics, paddock.position, paddock.yaw, sets?.get('paddock') ?? null, def.sets?.glow ?? 0)
             this.group.add(this.tent.group)
         }
         if (this.terrain.water) this.group.add(this.terrain.water)

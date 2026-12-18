@@ -249,6 +249,8 @@ export interface MapDef {
     scenery: SceneryDef
     /** The garage tent, set back from the road and opening toward it. */
     paddock?: PaddockDef
+    /** The lap's own start arch and paddock, built in Blender (src/world/sets.ts). Without it, the procedural gantry and tent. */
+    sets?: SetsDef
     /** Gravity scale on a car with no wheel on the ground: < 1 floats the jumps (low-g worlds). */
     airGravity?: number
     /** A car below this height is out (a crater bowl, a canyon floor) and goes back on the road. Default −20. */
@@ -262,6 +264,13 @@ export interface PaddockDef {
     side: -1 | 1
     /** From the road edge to the tent's centre (m). */
     offset: number
+}
+
+export interface SetsDef {
+    /** /models/sets/<lap>.glb: top-level pieces 'arch' and 'paddock'. */
+    url: string
+    /** How bright the set's lamps burn where the day doesn't turn (`cycle: false`). Default 0; under the cycle, night lights them. */
+    glow?: number
 }
 
 /** A circle of terrain levelled to one height (tent pads), blended back over `blend` m. */

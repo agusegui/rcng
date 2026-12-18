@@ -5,6 +5,12 @@
 // the car, a free-standing backdrop with the team sign between two floodlight masts, bunting
 // down the sides, a red tool chest, a bench, tire stacks, cans and barrels.
 //
+// Since 2026-12-17 a lap can bring its own paddock (MapDef.sets, src/world/sets.ts): a set
+// modelled in Blender from the NB3 boards on the Paper page "World — Paddock · Arch" (Red Mesa: a
+// rally bivouac round an open container workshop). The turntable, the deck's collider and its
+// ramp stay the same everywhere; the set brings the rest, its sign and fill light on its marks.
+// Without a set (the proving grid, ?sets=0) the procedural camp below stands.
+//
 // Local frame: +x points out of the opening (toward the road), +y up. The car is shown
 // on the deck facing out. Everything static is merged into a few meshes.
 
@@ -12,6 +18,7 @@ import * as THREE from 'three/webgpu'
 import { clamp } from '../core/maths'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Physics } from '../physics/Physics'
+import { addPieceColliders, pieceMeshes, signMesh, type SetPiece } from './sets'
 
 const DECK_TOP = 0.14
 const BACK = -4.2
@@ -103,30 +110,45 @@ export class Tent {
     private readonly showSpot = v(-0.2, DECK_TOP, 0)
     private readonly turntable: THREE.Mesh
 
-    constructor(private readonly physics: Physics, position: THREE.Vector3, readonly yaw: number) {
+    /**
+     * `set`: the lap's own paddock from its set kit, in place of the procedural camp; `glow`, how
+     * bright its lamps burn where the day doesn't turn (DayCycle lights them at night where it does).
+     */
+    constructor(private readonly physics: Physics, position: THREE.Vector3, readonly yaw: number, set: SetPiece | null = null, glow = 0) {
         this.group.name = 'tent'
         this.group.position.copy(position)
         this.group.rotation.y = yaw
 
         const solid = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })
-        const cloth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide })
-
-        const frame = this.mesh('tent:frame', [...this.deck(), ...this.masts(), ...this.props()], solid)
-        frame.castShadow = true
-        frame.receiveShadow = true
-        const canvas = this.mesh('tent:canvas', [...this.backdrop(), ...this.bunting()], cloth)
-        canvas.castShadow = true
-        canvas.receiveShadow = true
         this.turntable = this.mesh('tent:turntable', this.turntableParts(), solid)
         this.turntable.position.copy(this.showSpot)
         this.turntable.receiveShadow = true
-        this.group.add(frame, canvas, this.turntable, this.sign(), ...this.lamps())
-        this.addColliders()
+        this.group.add(this.turntable)
+
+        if (set) {
+            this.group.add(...pieceMeshes(set, 'tent', glow))
+            for (const marker of set.markers) {
+                if (marker.role === 'sign') this.group.add(signMesh('RCNG · PADDOCK', marker))
+                else if (marker.role === 'light') this.group.add(this.fill(new THREE.Vector3().setFromMatrixPosition(marker.matrix)))
+            }
+        } else {
+            const cloth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide })
+            const frame = this.mesh('tent:frame', [...this.deck(), ...this.masts(), ...this.props()], solid)
+            frame.castShadow = true
+            frame.receiveShadow = true
+            const canvas = this.mesh('tent:canvas', [...this.backdrop(), ...this.bunting()], cloth)
+            canvas.castShadow = true
+            canvas.receiveShadow = true
+            this.group.add(frame, canvas, this.sign(), ...this.lamps())
+        }
+        this.addColliders(set)
     }
 
     /** Turn the deck's disc with the show car (the spin that shows a rear engine's lid). */
     setTurntable(yaw: number): void {
         this.turntable.rotation.y = yaw
+        // The world is static (World freezes its matrices once), so the disc's has to be renewed here
+        this.turntable.updateMatrix()
     }
 
     /** World pose for the car on the deck, dropped from `lift` m. */
@@ -346,16 +368,20 @@ export class Tent {
             head.add(box, glow)
             objects.push(head)
         }
-        // One warm fill light for the deck (no shadows: the sun does those)
-        const light = new THREE.PointLight('#ffc77a', 34, 14, 1.6)
-        light.position.set(-1.6, 3.4, 0)
-        objects.push(light)
+        objects.push(this.fill(v(-1.6, 3.4, 0)))
         return objects
+    }
+
+    /** One warm fill light for the deck (no shadows: the sun does those). */
+    private fill(position: THREE.Vector3): THREE.PointLight {
+        const light = new THREE.PointLight('#ffc77a', 34, 14, 1.6)
+        light.position.copy(position)
+        return light
     }
 
     // ------------------------------------------------------------------ physics
 
-    private addColliders(): void {
+    private addColliders(set: SetPiece | null): void {
         const q = new THREE.Quaternion().setFromAxisAngle(v(0, 1, 0), this.yaw)
         const rotation = { x: q.x, y: q.y, z: q.z, w: q.w }
         const world = (local: THREE.Vector3) => local.applyQuaternion(q).add(this.group.position)
@@ -370,6 +396,11 @@ export class Tent {
             rotation: { x: ramp.x, y: ramp.y, z: ramp.z, w: ramp.w },
             surface: 'asphalt',
         })
+        if (set) {
+            this.group.updateMatrix()
+            addPieceColliders(this.physics, set, this.group.matrix)
+            return
+        }
         fixedBox([0.06, BACKDROP / 2, HALF_WIDTH], v(BACK - 0.05, BACKDROP / 2, 0))
         fixedBox([0.3, 0.7, 0.45], v(BACK + 0.55, DECK_TOP + 0.7, -HALF_WIDTH + 0.95)) // chest
         fixedBox([0.38, 0.5, 0.85], v(BACK + 0.45, DECK_TOP + 0.5, -1.1)) // bench

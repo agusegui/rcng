@@ -15,6 +15,7 @@ A build-your-car racing game, grown one validated slice at a time. Tyres, turbos
   - Six categories: car, paint, tyres, engine, turbo, shocks. Every part is a set of multipliers on the car spec, and each stock part is the identity, so a stock build drives exactly as before.
   - Hovering a card previews its stat deltas; the build sheet scores the build against the lap's surface mix.
   - Each car keeps its own build. Prices and tiers are shown, and everything is unlocked until prizes and a shop arrive.
+  - **Each lap has its own set** (since 2026-12-17): a start arch and a paddock, modelled in Blender from Nano Banana 3 boards drawn over frames of the game. Red Mesa has a gate of two containers stood on end and a rally bivouac. Mars has a white tube arch and a rover-bay hangar. The Moon has a truss on two gold-foil landers and a service pad ringed with sandbags. The turntable, the deck and its ramp are the same everywhere. The start lights and the signs sit on marks in the model (`src/world/sets.ts`, `public/models/sets/<lap>.glb`). `?sets=0` brings back the procedural tent and gantry.
 - **Slice 5:** **an engine per car.** Each car has its own engine family, designed for its bay with a hood-open concept and an upgrade sheet from Nano Banana 3.
   - The family suits the car: an iron straight-four/six in the buggy, an air-cooled flat four/six in the rear of the Safari, a rotary in the Wedge, a truck V6/V8 in the Trail, a twin-cam sixteen-valve four laid sideways in the Hatch, and a long-stroke overland four, also sideways, in the Ridge.
   - You upgrade it by parts: the **block** (more cylinders or rotors), the **cams** (ports on the rotary; they also repaint the covers) and the **intake**. That makes 27 engines per car.
@@ -388,7 +389,7 @@ Maps are data (`MapDef`). `World` builds the track spline and road, a heightfiel
 src/core       ticker (folio timing), inputs (keys + pads), rumble, emitter, maths, flags (the look's switches)
 src/physics    Rapier world + surfaces, VehiclePhysics (folio PhysicsVehicle port)
 src/vehicle    Player (input → controls), rigCar (a split-screen guest's car, whole from its build), VehicleVisual (+ hood), CarLamps (headlights), SuspensionRig, PartsVisual (engine + turbo in the bay), Plumbing (headers, pipes, tips), fitCheck (dev), Livery (runtime repaint), asset loading, placeholders
-src/world      World (map engine entry), Tent (the paddock), Dust (puffs, spray, foam and the haze they leave), noise, TestTrack (?map=proving)
+src/world      World (map engine entry), Tent (the paddock), sets (each lap's start arch and paddock, from its set kit), Dust (puffs, spray, foam and the haze they leave), noise, TestTrack (?map=proving)
 src/world/map  types (MapDef), Track, Terrain, Scenery; the look: groundLook + groundNoise (terrain detail, wet banks), trail, relief, TrackMarks (tyre marks), waterLook
 src/world/maps index (the lap registry), laps (each lap's outline, length and mix for the garage, without building it), redMesa — the first lap, mars — Mars Crater Run, moon — Moon Rift Run
 src/race       Race — the start, the clock, the flag; LapRun — one player's laps, gates, sectors and best lap; Standings — every car's progress, the running order, time gaps; RaceCalls — the lap announcer and the running order's calls; PaceNotes — the lap as rally calls

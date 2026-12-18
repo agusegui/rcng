@@ -127,4 +127,6 @@ export const redMesa: MapDef = {
     },
     // In the infield just past the start line, across the straight from the grandstand
     paddock: { distance: 14, side: -1, offset: 19 },
+    // A gate of two containers stood on end, and a rally bivouac round the turntable
+    sets: { url: '/models/sets/redMesa.glb' },
 }

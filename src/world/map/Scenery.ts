@@ -8,6 +8,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Physics } from '../../physics/Physics'
 import { mulberry32 } from '../noise'
+import { addPieceColliders, pieceMeshes, signMesh, type SetPiece } from '../sets'
 import type { Terrain } from './Terrain'
 import type { Track, TrackSample } from './Track'
 import { TRAIL } from './trail'
@@ -151,7 +152,8 @@ export class Scenery {
     readonly group = new THREE.Group()
     private readonly lights: THREE.Mesh[] = []
     private readonly lightMaterials = {
-        off: new THREE.MeshStandardMaterial({ color: '#2a2a2c', roughness: 0.4 }),
+        // Off: dark red glass, so the three read as start lights before they light
+        off: new THREE.MeshStandardMaterial({ color: '#3a1411', roughness: 0.35 }),
         red: new THREE.MeshStandardMaterial({ color: '#ff2a1a', emissive: '#ff2a1a', emissiveIntensity: 2.4 }),
         green: new THREE.MeshStandardMaterial({ color: '#33ff66', emissive: '#33ff66', emissiveIntensity: 2.4 }),
     }
@@ -163,6 +165,8 @@ export class Scenery {
         private readonly physics: Physics,
         /** Pads to keep clear of props (the paddock tent). */
         private readonly keepOut: FlatPad[] = [],
+        /** The lap's start arch from its set kit (src/world/sets.ts); without one, the procedural gantry. */
+        arch: SetPiece | null = null,
     ) {
         this.group.name = 'scenery'
         const random = mulberry32(def.seed + 999)
@@ -178,7 +182,8 @@ export class Scenery {
             this.addIslands(mulberry32(def.seed + 778))
         } else this.addStakes()
         this.addFlags()
-        this.addGantry()
+        if (arch) this.addStartArch(arch)
+        else this.addGantry()
         if (def.scenery.grandstand ?? true) this.addGrandstand()
         this.addBackdrop(random)
         this.kitReady = kit ? this.addKit(kit, mulberry32(def.seed + 4242)) : Promise.resolve()
@@ -548,6 +553,31 @@ export class Scenery {
             this.lights.push(lamp)
         }
         this.group.add(gantry)
+    }
+
+    /** The lap's own start arch (its set kit): the start lights and the signs go on its marks. */
+    private addStartArch(piece: SetPiece): void {
+        const sample = this.track.samples[0]
+        const arch = new THREE.Group()
+        arch.name = 'startArch'
+        arch.position.copy(sample.position)
+        arch.rotation.y = Math.atan2(-sample.tangent.z, sample.tangent.x)
+        arch.add(...pieceMeshes(piece, 'startArch', this.def.sets?.glow ?? 0))
+        const lens = new THREE.CylinderGeometry(1, 1, 1, 16)
+        const text = `RCNG · ${this.def.name.toUpperCase()}`
+        for (const marker of piece.markers) {
+            if (marker.role === 'sign') arch.add(signMesh(text, marker))
+            else if (marker.role === 'lamp') {
+                // A lens on its mark, facing the grid (mirrored by the HUD)
+                const lamp = new THREE.Mesh(lens, this.lightMaterials.off)
+                lamp.applyMatrix4(marker.matrix)
+                arch.add(lamp)
+                this.lights[marker.index] = lamp
+            }
+        }
+        arch.updateMatrix()
+        addPieceColliders(this.physics, piece, arch.matrix)
+        this.group.add(arch)
     }
 
     private addGrandstand(): void {

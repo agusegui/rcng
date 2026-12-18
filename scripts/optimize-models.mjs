@@ -68,7 +68,9 @@ for await (const file of glbs(SRC)) {
     if (only.length && !only.some((word) => rel.includes(word))) continue
     const dest = path.join(OUT, rel)
     const document = await io.read(file)
-    await document.transform(dedup(), prune(), nearestPalette(), meshopt({ encoder: MeshoptEncoder, level: 'medium' }))
+    // A lap's set pieces (sets/) keep their empty leaves: they mark lamps, signs and colliders (src/world/sets.ts)
+    const keepLeaves = rel.startsWith(`sets${path.sep}`)
+    await document.transform(dedup(), prune({ keepLeaves }), nearestPalette(), meshopt({ encoder: MeshoptEncoder, level: 'medium' }))
     await mkdir(path.dirname(dest), { recursive: true })
     await io.write(dest, document)
     const [before, after] = await Promise.all([stat(file), stat(dest)])
