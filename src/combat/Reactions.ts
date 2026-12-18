@@ -1,6 +1,8 @@
-// Voice reactions (data/reactions.ts): the fight's moments as a player's seat hears them, spotted
-// from Combat's hits and wrecks. A hit gives each seat one moment at most (the one that matters
-// most), and a moment waits out its cooldown per seat.
+// The fight's moments as a player's seat hears them (data/reactions.ts), spotted from Combat's
+// hits and wrecks, and its weapons: a player's bomb dropping, a lock, homing rockets leaving, a
+// seeker coming for a player, or missing them. A hit gives each seat one moment at most (the one
+// that matters most), and a moment waits out its cooldown per seat. The kill callouts are
+// combat/Announcer.ts's, the race's calls race/RaceCalls.ts's.
 
 import { Emitter } from '../core/Emitter'
 import { moments, reactionRules, type MomentId } from '../data/reactions'
@@ -28,6 +30,9 @@ export class Reactions {
         combat.events.on('hit', (target, by, amount) => this.hit(target, by, amount))
         combat.events.on('wreck', (victim, by) => this.wreck(victim, by))
         combat.events.on('respawn', (c) => this.low.delete(c))
+        combat.events.on('fire', (by, slot, target) => this.fire(by, slot, target))
+        combat.events.on('lock', (by) => by.isPlayer && this.call('locked', by, performance.now() / 1000))
+        combat.events.on('miss', (target) => target.isPlayer && this.call('missed', target, performance.now() / 1000))
     }
 
     /** A new race: every car whole, nothing heard yet. */
@@ -60,6 +65,14 @@ export class Reactions {
         this.low.delete(victim)
         if (victim.isPlayer) this.call('got-wrecked', victim, now)
         if (by && by !== victim && by.isPlayer) this.call('wrecked-them', by, now)
+    }
+
+    /** A player's bomb or homing rockets going out; homing rockets leaving locked on a player. */
+    private fire(by: Combatant, slot: 'rockets' | 'bombs', target: Combatant | null): void {
+        const now = performance.now() / 1000
+        if (by.isPlayer && slot === 'bombs') this.call('bombs-away', by, now)
+        if (by.isPlayer && target) this.call('seeker-away', by, now)
+        if (target?.isPlayer && target !== by) this.call('seeker-behind', target, now)
     }
 
     /** Adds a hit to its burst: true the moment the burst becomes a big hit on `target`. */

@@ -19,11 +19,12 @@ import { shocks, turboCharges, turbos } from './data/parts'
 import { tireOrder, tires, type TireId } from './data/tires'
 import type { SurfaceId } from './data/surfaces'
 import { vehicleOrder, vehicles, type VehicleId } from './data/vehicles'
-import { callouts } from './data/callouts'
+import { callouts, calloutVoices } from './data/callouts'
 import { voiceProfile, type VoiceProfile } from './data/voices'
 import { Physics } from './physics/Physics'
 import { VehiclePhysics, type VehicleControls } from './physics/VehiclePhysics'
 import { bestLap, COOL_DOWN_SPEED, Race, type LapRun } from './race/Race'
+import { RaceCalls } from './race/RaceCalls'
 import { Standings } from './race/Standings'
 import { loadViews, saveViews, type DriveView } from './render/cameraViews'
 import { FollowCamera } from './render/FollowCamera'
@@ -187,6 +188,8 @@ async function start() {
     const race = world ? new Race(world.track, world.def.id) : null
     /** Everyone's progress round the lap: the running order on the pod and the console. */
     const standings = world ? new Standings(world.track.length) : null
+    /** The lap announcer, and the running order's calls (the voices say them: see the fight's below). */
+    const raceCalls = race ? new RaceCalls(race) : null
 
     // ------------------------------------------------------------------ seats
     // Who's at the screen. P1 (seats[0]) drives the garage's car, with the keyboard and every pad no
@@ -272,11 +275,15 @@ async function start() {
     // The radio's song names on the console's feed (the proving grid's on the pod's line)
     music.onLine = (line, short) => hud.radio(line, short)
 
-    // Kill callouts on the message line; the voice pack's reactions to the fight's moments
+    // The voices: kill callouts on the message line, shouted too; the fight's moments; the race's calls
     const announcer = new Announcer(combat)
-    announcer.events.on('callout', (id, by) => hud.callout(callouts[id], id === 'firstBlood' ? null : by))
+    announcer.events.on('callout', (id, by) => {
+        hud.callout(callouts[id], id === 'firstBlood' ? null : by)
+        combat.sfx.say(calloutVoices[id])
+    })
     const reactions = new Reactions(combat)
-    reactions.events.on('moment', (id) => combat.sfx.react(id))
+    reactions.events.on('moment', (id) => combat.sfx.say(id))
+    raceCalls?.events.on('moment', (id) => combat.sfx.say(id))
 
     // ------------------------------------------------------------------ pad
     // Rumble follows the player's view shaking (shots, rockets, blasts, rams), hits taken,
@@ -796,13 +803,15 @@ async function start() {
         })
     }
 
-    /** A seat's run round the lap: a lap closed at the line fills its turbo back up. */
+    /** A seat's run round the lap: a lap closed at the line fills its turbo back up, and the next lap may be called. */
     function listenRun(seat: Seat) {
-        if (!seat.run) return
+        const run = seat.run
+        if (!run) return
         seat.off.push(
-            seat.run.events.on('lap', () => {
+            run.events.on('lap', () => {
                 seat.vehicle?.refillCharges()
                 hud.flashCharge('refill', seats.indexOf(seat))
+                raceCalls?.lap(run.records.length)
             }),
         )
     }
@@ -1195,6 +1204,10 @@ async function start() {
             for (const seat of driving()) if (seat.run) standings.track(seat.combatant.id, seat.run.distance, ticker.elapsed)
             rivals?.list.forEach((rival) => standings.track(rival.combatant.id, rival.distance(world.track), ticker.elapsed))
             race.classify([...seats, ...(rivals?.list ?? [])].map(({ combatant }) => ({ id: combatant.id, progress: standings.progressOf(combatant.id) })))
+            raceCalls?.update(
+                driving().flatMap((seat) => (seat.run && !seat.run.done ? [seat.combatant.id] : [])),
+                standings,
+            )
         }
         // Low-g worlds: lighter gravity only while a car has no wheel on the ground
         if (world) for (const car of cars) world.airborne(car)
@@ -1258,7 +1271,7 @@ async function start() {
         Object.assign(window, {
             rcng: {
                 stage, physics, vehicle, visual, player, ticker, world, race, camera, builder, livery, tent: paddock,
-                combat, rivals, me, arms, hud, standings, carAudio, music, announcer, reactions, inputs, rumble,
+                combat, rivals, me, arms, hud, standings, carAudio, music, announcer, reactions, raceCalls, inputs, rumble,
                 seats, addSeat, removeSeat, stepGuestCar,
                 selectCar, setBuild, enterGarage, enterDrive, showBay, fitCheck,
                 get build() { return build },

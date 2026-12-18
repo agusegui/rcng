@@ -1,13 +1,20 @@
-// The space the voice reactions play in (data/reactions.ts `voice.space`). The clips come dry; here
-// they get a touch of warmth and a short room around every one, so a voice sits in the world
-// rather than in your ear, and sometimes an echo after it: a slapback off a near wall, a canyon's
-// repeats dying away darker, or a delay bouncing left and right. Each play picks its echo and its
-// pitch as it starts (speed goes with it, as on a turntable), so no two plays are alike.
+// The space the voices play in (data/reactions.ts `voice`). The clips come dry; here they get a
+// touch of warmth and a short room around every one, so a voice sits in the world rather than in
+// your ear, and sometimes an echo after it: a slapback off a near wall, a canyon's repeats dying
+// away darker, or a delay bouncing left and right. Each play picks its echo and its pitch as it
+// starts, by its pack's style (speed goes with the pitch, as on a turntable), so no two plays of a
+// voice note are alike; the game's own voices keep theirs.
 
-import { voice, type Echo } from '../data/reactions'
+import { voice, type Echo, type PackStyle } from '../data/reactions'
 import { room } from './hall'
 
 type Tail = Exclude<Echo, 'none'>
+
+/** A line playing: `stop` fades it out quickly (a hard stop clicks). */
+export interface Line {
+    source: AudioBufferSourceNode
+    stop(): void
+}
 
 export class VoiceSpace {
     /** Where a clip goes in: the warmth, then out dry and into the room. */
@@ -44,7 +51,7 @@ export class VoiceSpace {
         warm.connect(soft).connect(out)
         const reverb = c.createConvolver()
         reverb.buffer = room(c)
-        const walls = level(voice.space.room)
+        const walls = level(voice.room)
         walls.connect(reverb).connect(out)
         soft.connect(walls)
         this.input = warm
@@ -74,29 +81,37 @@ export class VoiceSpace {
         this.echoes = { slap, canyon, pingPong: left }
     }
 
-    /** Plays `clip` in the space, `echo` after it (one by the weights unless given). */
-    play(clip: AudioBuffer, echo: Echo = this.pick()): AudioBufferSourceNode {
-        const source = this.context.createBufferSource()
+    /** Plays `clip` in the space in its pack's `style`: `echo` after it (one by the style's weights unless given). */
+    play(clip: AudioBuffer, style: PackStyle, echo: Echo = this.pick(style)): Line {
+        const context = this.context
+        const source = context.createBufferSource()
         source.buffer = clip
-        source.detune.value = this.pitch() * 100
-        const level = this.context.createGain()
+        source.detune.value = this.pitch(style) * 100
+        const level = context.createGain()
         level.gain.value = voice.level
         source.connect(level).connect(this.input)
         if (echo !== 'none') level.connect(this.echoes[echo])
         source.start()
-        return source
+        return {
+            source,
+            // The echo already on its way rings on
+            stop: () => {
+                level.gain.setTargetAtTime(0, context.currentTime, 0.012)
+                source.stop(context.currentTime + 0.06)
+            },
+        }
     }
 
-    /** Semitones off the clip's pitch for one play (data/reactions.ts `voice.space.pitch`). */
-    private pitch(): number {
-        const { spread, wild } = voice.space.pitch
+    /** Semitones off the clip's pitch for one play. */
+    private pitch(style: PackStyle): number {
+        const { spread, wild } = style.pitch
         const side = Math.random() < 0.5 ? -1 : 1
         if (Math.random() < wild.chance) return side * (wild.from + Math.random() * (wild.to - wild.from))
         return side * Math.random() * spread
     }
 
-    private pick(): Echo {
-        const weights = Object.entries(voice.space.echoes) as [Echo, number][]
+    private pick(style: PackStyle): Echo {
+        const weights = Object.entries(style.echoes) as [Echo, number][]
         let roll = Math.random() * weights.reduce((sum, [, weight]) => sum + weight, 0)
         for (const [echo, weight] of weights) if ((roll -= weight) < 0) return echo
         return 'none'

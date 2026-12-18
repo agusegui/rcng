@@ -37,7 +37,16 @@ export type CombatEvents = {
     respawn: [combatant: Combatant]
     /** A player's view shook by `amount` (0..1): main.ts rumbles that seat's pad with it. */
     jolt: [amount: number, combatant: Combatant]
+    /** A rocket leaves (homing on `target`, if it has a lock), or a bomb drops. */
+    fire: [by: Combatant, slot: 'rockets' | 'bombs', target: Combatant | null]
+    /** Homing pods held a lock long enough to call it (the HUD's lock marker closes then too). */
+    lock: [by: Combatant, target: Combatant]
+    /** A rocket locked on `target` went off without touching it. */
+    miss: [target: Combatant, by: Combatant]
 }
+
+/** Seconds a homing lock is held before it's called a lock (as the HUD shows it). */
+const LOCKED = 0.3
 
 /** A player at the screen: their car, and their camera (it shakes with what hits them; the fight is heard from it). */
 export interface CombatView {
@@ -293,8 +302,10 @@ export class Combat {
         }
         c.gun.target = gunBest
         c.gun.yaw += ((gunBest ? gunYaw : 0) - c.gun.yaw) * damp(gunBest ? 14 : 5, dt)
+        const held = c.pods.lockTime
         c.pods.lockTime = lockBest && lockBest === c.pods.lock ? c.pods.lockTime + dt : 0
         c.pods.lock = lockBest
+        if (lockBest && rockets.homing > 0 && held <= LOCKED && c.pods.lockTime > LOCKED) this.events.emit('lock', c, lockBest)
     }
 
     // ------------------------------------------------------------------ gun
@@ -473,6 +484,7 @@ export class Combat {
         for (let i = 0; i < 5; i++) this.fx.exhaust(position, local.copy(forward).multiplyScalar(-3 - Math.random() * 3).add(linvel), true)
         this.sfx.rocket(this.near(position))
         if (c.isPlayer) this.jolt(c, 0.12)
+        this.events.emit('fire', c, 'rockets', spec.homing > 0 ? c.pods.lock : null)
     }
 
     private flyRockets(dts: number): void {
@@ -526,6 +538,9 @@ export class Combat {
 
     private burst(r: Rocket, at: THREE.Vector3, direct: Combatant | null): void {
         r.mesh.removeFromParent()
+        // Homing on a car that's still about, and gone off out of its blast's reach: a miss
+        const aim = r.target
+        if (aim && aim !== direct && aim.alive && !aim.retired && aim.position.distanceTo(at) > r.blast) this.events.emit('miss', aim, r.owner)
         const airborne = r.age >= r.life && !direct
         this.explode(at, {
             damage: r.blastDamage * (airborne ? 0.6 : 1),
@@ -584,6 +599,7 @@ export class Combat {
             bomblets: spec.bomblets,
         })
         this.sfx.drop(this.near(position))
+        this.events.emit('fire', c, 'bombs', null)
     }
 
     private spawnBomb(

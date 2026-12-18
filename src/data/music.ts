@@ -5,7 +5,7 @@
 export interface LapMusic {
     /** The lap's song: its LOCAL station. */
     track: string
-    /** Its song in meme mode (the voice reactions on, in the meme pack: N), if it has one: LOCAL then. */
+    /** Its song in meme mode (?meme, with the voices on: N), if it has one: LOCAL then. */
     meme?: string
     /** The lap on the radio's lines: RED MESA, MARS. */
     label: string
@@ -49,9 +49,9 @@ export const music = {
     all: { card: [5, 5, 6, 7, 6, 5, 6, 7, 7, 8, 5, 5, 5, 6, 6, 7], sheet: [4, 5, 5, 6, 6, 6, 7, 4, 5, 5, 6, 6, 7, 6, 8, 8, 6, 5, 5, 5, 4, 5, 6, 6, 6, 7] },
     /** A louder song is turned down to this (LUFS). */
     reference: -15.3,
-    /** The level on the mix's master, at `reference`: about 7 dB under the voice reactions, above the engines' hum. */
+    /** The level on the mix's master, at `reference`: about 7 dB under the voices, above the engines' hum. */
     level: 0.4,
-    /** Under a voice reaction it dips to this share (0.4 ≈ -8 dB), so the words come through. */
+    /** Under a voice line it dips to this share (0.4 ≈ -8 dB), so the words come through. */
     duck: 0.4,
     /** Fades (time constants, s): in at the green light and out at the paddock; the dip is quicker. */
     fade: 0.3,

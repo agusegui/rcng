@@ -3,8 +3,8 @@
 // song, the default), any one song on loop, ALL (the radio's songs, shuffled) or OFF. It streams
 // through an <audio> element into the mix's master, so M mutes it with everything else. It starts
 // from the top at the green light (on the proving grid, as you drive out), plays until the grid or
-// the paddock, and dips under a voice reaction. Y seeks the next station, in card order from LOCAL.
-// Red Mesa's LOCAL is its meme song in meme mode (N: the voice reactions on, in the meme pack); N
+// the paddock, and dips under a voice line. Y seeks the next station, in card order from LOCAL.
+// Red Mesa's LOCAL is its meme song in meme mode (?meme, with the voices on: N); N
 // mid-race swaps it in or out.
 
 import type { Sfx } from '../combat/Sfx'

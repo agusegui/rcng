@@ -1,21 +1,29 @@
 // The fight's sounds, synthesised with WebAudio (no files): filtered noise bursts for the guns,
 // a hiss for rockets, a low thump and rumble for blasts. Quiet by default; M mutes everything (the
-// soundtrack too, audio/Music.ts) and N just the voice reactions (both remembered).
+// soundtrack too, audio/Music.ts) and N just the voices (both remembered).
 // Audio starts on the first key or click (browsers keep it locked until then). The cars' own
-// voices (engines, whines, tyres) run on the same master: audio/CarAudio.ts. Voice reactions to
-// the fight (data/reactions.ts) play clips from the voice pack.
+// voices (engines, whines, tyres) run on the same master: audio/CarAudio.ts. The voices (the lap
+// announcer, battle shoutouts and commentary: data/reactions.ts) play clips from the packs.
 
-import { VoiceSpace } from '../audio/VoiceSpace'
-import { moments, voice, type MomentId } from '../data/reactions'
+import { VoiceSpace, type Line } from '../audio/VoiceSpace'
+import { chains, moments, voice, type MomentId, type Pack } from '../data/reactions'
 import type { SurfaceId } from '../data/surfaces'
 
 const MUTE_KEY = 'rcng.mute'
 const VOICES_KEY = 'rcng.voices'
-/** Voice clips, audio/voice/<pack>/<moment>/*: found at build time (and as they're added, in dev). */
-const clipUrls = import.meta.glob<string>('../audio/voice/*/*/*.{mp3,ogg,wav,m4a}', { query: '?url', import: 'default', eager: true })
-/** The voice pack: ?voices=<pack>, ?meme for the meme pack, else the public default (data/reactions.ts). */
+/** Voice clips, audio/voice/<pack>/<group>/<moment>/<voice>-<n>.*: found at build time (and as they're added, in dev). */
+const clipUrls = import.meta.glob<string>('../audio/voice/*/*/*/*.{mp3,ogg,wav,m4a}', { query: '?url', import: 'default', eager: true })
+/** Meme mode's layer, the voice notes, only for a link that asks: ?meme (or ?voices=meme). */
 const params = new URLSearchParams(location.search)
-const PACK = params.get('voices') ?? (params.has('meme') ? 'meme' : voice.pack)
+const MEME = params.has('meme') || params.get('voices') === 'meme'
+
+/** A line in a pack: its voice (`rock`, `cyborg`; `notes` for the voice notes) and take (`rock-2`, the file's name). */
+interface Clip {
+    buffer: AudioBuffer
+    pack: Pack
+    voice: string
+    take: string
+}
 
 export class Sfx {
     private context: AudioContext | null = null
@@ -24,15 +32,19 @@ export class Sfx {
     private lastShot = 0
     private slideGain: GainNode | null = null
     private slideFilter: BiquadFilterNode | null = null
-    /** The voice pack's clips by moment, decoded, and the one each moment played last. */
-    private readonly clips = new Map<MomentId, AudioBuffer[]>()
-    private readonly lastClip = new Map<MomentId, AudioBuffer>()
-    /** The reaction playing, and how much it matters. */
-    private speaking: { source: AudioBufferSourceNode; priority: number } | null = null
-    /** The room and echoes the reactions play in (made with the audio). */
+    /** Every pack's lines by moment, decoded, and the one each moment played last. */
+    private readonly clips = new Map<MomentId, Clip[]>()
+    private readonly lastClip = new Map<MomentId, Clip>()
+    /** The line playing: its moment, and how much it matters. */
+    private speaking: { id: MomentId; priority: number; line: Line } | null = null
+    /** A line waiting for the voice to be free (`waits`), until a context time. */
+    private waiting: { id: MomentId; until: number } | null = null
+    /** The last chain line heard (data/reactions.ts `chains`): its chain, its place in it, and the line. */
+    private chainLine: { chain: MomentId[]; step: number; clip: Clip } | null = null
+    /** The room and echoes the voices play in (made with the audio). */
     private space: VoiceSpace | null = null
     muted = localStorage.getItem(MUTE_KEY) === '1' || new URLSearchParams(location.search).has('mute')
-    /** The voice reactions on (N): off leaves the engines and the fight's sounds playing. */
+    /** The voices on (N): off leaves the engines and the fight's sounds playing. */
     voices = localStorage.getItem(VOICES_KEY) !== 'off'
 
     constructor() {
@@ -60,12 +72,12 @@ export class Sfx {
         this.loadClips(context)
     }
 
-    /** Meme mode: the voice reactions on, in the meme pack (Red Mesa's soundtrack follows it). */
+    /** Meme mode: the voices on, with the voice notes' layer (Red Mesa's soundtrack follows it). */
     get meme(): boolean {
-        return this.voices && PACK === 'meme'
+        return this.voices && MEME
     }
 
-    /** A voice reaction is playing (the soundtrack dips under it). */
+    /** A voice line is playing (the soundtrack dips under it). */
     get talking(): boolean {
         return this.speaking !== null
     }
@@ -82,13 +94,14 @@ export class Sfx {
         return this.muted
     }
 
-    /** N: the voice reactions on or off. Off cuts the one playing. */
+    /** N: the voices on or off. Off cuts the line playing. */
     toggleVoices(): boolean {
         this.voices = !this.voices
         localStorage.setItem(VOICES_KEY, this.voices ? 'on' : 'off')
         if (!this.voices) {
-            this.speaking?.source.stop()
+            this.speaking?.line.stop()
             this.speaking = null
+            this.waiting = null
         }
         return this.voices
     }
@@ -224,38 +237,72 @@ export class Sfx {
     }
 
     /**
-     * A voice reaction (data/reactions.ts): a clip from the pack's folder for the moment, never the
-     * same one twice running, played in the voices' space (a room, sometimes an echo). It cuts off
-     * a lower one still playing, and is dropped under an equal or higher one.
+     * A voice line for a moment (data/reactions.ts), played in the voices' space (a room, sometimes
+     * an echo). It cuts off a lower line still playing, and under an equal or higher one it's
+     * dropped, or waits its turn if the moment `waits`. A chain's line cuts the one before it.
      */
-    react(id: MomentId): void {
-        const pool = this.clips.get(id)
-        if (!this.space || this.muted || !this.voices || !pool?.length) return
-        const priority = moments[id].priority
-        if (this.speaking && this.speaking.priority >= priority) return
-        this.speaking?.source.stop()
-        const choices = pool.length > 1 ? pool.filter((clip) => clip !== this.lastClip.get(id)) : pool
-        const clip = choices[Math.floor(Math.random() * choices.length)]
-        this.lastClip.set(id, clip)
-        const source = this.space.play(clip)
-        const speaking = { source, priority }
-        source.onended = () => {
-            if (this.speaking === speaking) this.speaking = null
+    say(id: MomentId): void {
+        const context = this.context
+        if (!context || !this.space || this.muted || !this.voices) return
+        const moment = moments[id]
+        const chain = chains.find((lines) => lines.includes(id)) ?? null
+        const speaking = this.speaking
+        const next = chain && speaking && chain.indexOf(speaking.id) >= 0 && chain.indexOf(speaking.id) < chain.indexOf(id)
+        if (speaking && speaking.priority >= moment.priority && !next) {
+            const waiting = this.waiting
+            if (moment.waits && (!waiting || moments[waiting.id].priority < moment.priority)) this.waiting = { id, until: context.currentTime + voice.wait }
+            return
         }
-        this.speaking = speaking
+        const clip = this.pick(id, chain)
+        if (!clip) return
+        speaking?.line.stop()
+        this.lastClip.set(id, clip)
+        if (chain) this.chainLine = { chain, step: chain.indexOf(id), clip }
+        const line = this.space.play(clip.buffer, voice.packs[clip.pack], moment.echo)
+        const playing = { id, priority: moment.priority, line }
+        line.source.onended = () => {
+            if (this.speaking !== playing) return
+            this.speaking = null
+            const waiting = this.waiting
+            this.waiting = null
+            if (waiting && context.currentTime < waiting.until) this.say(waiting.id)
+        }
+        this.speaking = playing
     }
 
-    /** Decode the voice pack's clips (audio/voice/<pack>/<moment>/), once the audio starts. */
+    /**
+     * The line for a moment: the voice notes' in meme mode `memeShare` of the time they have one
+     * (always, when the game's voices have none), else the game's voices; a chain's line in the
+     * voice its run started in (the same take, when there is one); never the same line twice running.
+     */
+    private pick(id: MomentId, chain: MomentId[] | null): Clip | null {
+        const lines = this.clips.get(id) ?? []
+        const notes = this.meme ? lines.filter((clip) => clip.pack === 'meme') : []
+        const official = lines.filter((clip) => clip.pack === 'official')
+        let pool = notes.length && (!official.length || Math.random() < voice.memeShare) ? notes : official
+        const run = this.chainLine
+        if (chain && run?.chain === chain && run.step < chain.indexOf(id)) {
+            const voiced = pool.filter((clip) => clip.voice === run.clip.voice)
+            const take = voiced.filter((clip) => clip.take === run.clip.take)
+            if (take.length) return take[0]
+            if (voiced.length) pool = voiced
+        }
+        if (pool.length > 1) pool = pool.filter((clip) => clip !== this.lastClip.get(id))
+        return pool[Math.floor(Math.random() * pool.length)] ?? null
+    }
+
+    /** Decode the voices' clips (audio/voice/<pack>/<group>/<moment>/), once the audio starts: the voice notes only in meme mode. */
     private loadClips(context: AudioContext): void {
         for (const [path, url] of Object.entries(clipUrls)) {
-            const [pack, id] = path.split('/').slice(-3, -1)
-            if (pack !== PACK || !(id in moments)) continue
+            const [pack, , id, file] = path.split('/').slice(-4)
+            if (!(pack in voice.packs) || !(id in moments) || (pack === 'meme' && !MEME)) continue
             fetch(url)
                 .then((response) => response.arrayBuffer())
                 .then((data) => context.decodeAudioData(data))
                 .then((buffer) => {
                     const pool = this.clips.get(id as MomentId) ?? []
-                    pool.push(buffer)
+                    const take = file.replace(/\.\w+$/, '')
+                    pool.push({ buffer, pack: pack as Pack, voice: take.replace(/-\d+$/, ''), take })
                     this.clips.set(id as MomentId, pool)
                 })
                 .catch((error) => console.warn(`Voice clip ${path} unreadable:`, error))

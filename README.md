@@ -74,7 +74,7 @@ pnpm dev            # http://localhost:5173   (?debug tweak panel, ?map=mars|moo
                     #  ?quality=auto|low|medium|high|ultra a quality tier without saving it,
                     #  ?ground=0 ?trail=0 ?dust=0 ?softshadow=0 ?look=0 one part of the look off, ?webgl the WebGL 2 fallback,
                     #  ?players=2|3|4 split screen: P2 on the arrows, P3 and P4 on pads 1 and 2,
-                    #  ?meme meme mode: the meme voice pack and Red Mesa's meme song)
+                    #  ?meme meme mode: the voice notes on top of the game's voices, and Red Mesa's meme song)
 pnpm build          # typecheck + production build
 pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 ```
@@ -97,7 +97,7 @@ pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 | Fire rockets (hold: tube after tube) | E or K | R1 (RB) |
 | Drop a bomb | Q or L | L1 (LB) |
 | Mute | M | |
-| Voice reactions off / on (remembered; with `?meme`, meme mode) | N | |
+| Voices off / on (remembered; with `?meme`, meme mode) | N | |
 | Radio: the next station (LOCAL → songs → ALL → OFF) | Y | |
 | Time of day: system → local hour → day → dusk → night → dawn (remembered) | H | |
 | Next car | V, or ‹ › in the paddock header | |
@@ -286,22 +286,22 @@ M mutes everything. **Sound** in `?debug` tunes these live:
 - **reverb:** the hall's level.
 - The rivals' range, Doppler, the whines and the road.
 
-## Kill callouts
+## Voices
 
-When a car is wrecked, an announcer calls the essentials, since wrecks are few (`src/data/callouts.ts`, decided by `src/combat/Announcer.ts`):
+Two voices call the race (`src/data/reactions.ts`): a raspy rock MC and a cyborg metal alien, mixed line by line. Their lines fall in three groups:
 
-- **First blood.** The race's first wreck, whoever caused it. Everyone hears it.
-- **Double kill, triple kill.** Your wrecks within 12 s of each other.
-- **Killing spree.** Your third wreck without being wrecked yourself.
+- **The lap announcer**, told to everyone (`src/race/RaceCalls.ts`). "Are you ready?" once the cars sit on the grid. Then three, two, one, a word with each red light, and a shout with the green, all in the voice that asked. "Lap two" and "Final lap" as the first player starts each. Every announcer line has a slapback, like a public address off the stands.
+- **Battle shoutouts.** The kill callouts (`src/data/callouts.ts`, decided by `src/combat/Announcer.ts`), on the pod's message line for 2.6 s and shouted:
+  - **First blood**: the race's first wreck, whoever caused it. Everyone hears it.
+  - **Double kill, triple kill**: your wrecks within 12 s of each other.
+  - **Killing spree**: your third wreck without being wrecked yourself.
 
-Rivals' runs aren't called. A restart, or going back to the paddock, starts it all over.
+  Rivals' runs aren't called. The other shoutouts are your weapons (`src/combat/Reactions.ts`): a bomb dropping, your homing pods locking on, homing rockets leaving, and a seeker leaving locked on you.
+- **Commentary** on your moments: a big hit, a car you hit going low, your own hull going low, a wreck, a seeker locked on you that misses, a pass and the lead (each once the new place has held for 1.2 s).
 
-Each callout shows on the pod's message line for 2.6 s and plays a sound:
+One line plays at a time. A more important line cuts a lesser one short. Under an equal or more important line, a line is dropped, unless it's an announcer line or a kill callout: those wait their turn for up to 2.5 s. A kill callout says it for its wreck, so "wrecked them" stays quiet. Each moment waits out its own cooldown per player. A restart, or going back to the paddock, starts it all over.
 
-- **A recording, if there is one.** Drop the clip in `src/audio/callouts/` as mp3, ogg, wav or m4a, named `first-blood`, `double-kill`, `triple-kill` or `killing-spree`. It plays on its own, as recorded, at about a blast's level. The folder is git-ignored, so the clips stay local.
-- **Otherwise, a synthesised stand-in.** One punch per hit, each a step higher, then a low chord ringing in the same hall as the engines, about 7 dB under a nearby blast. Then the browser's own voice speaks the line, deep and slow (macOS picks Daniel).
-
-M mutes all of it.
+The clips are in `src/audio/voice/<pack>/<group>/<moment>/<voice>-<n>.mp3`. One plays at random, never the same twice running. They come dry: the room and an echo are added each time one plays (`src/audio/VoiceSpace.ts`). `scripts/voice-lines.mjs` cuts them from recordings. A sheet lists where to cut studio takes; voice notes are split at their pauses and cleaned up. In **meme mode** (`?meme`), the home-made voice notes are a layer on top: they say half the lines of the moments they have clips for. They keep their turntable wobble of pitch. Without `?meme` their files aren't fetched. N turns the voices off and on; M mutes everything.
 
 ## Music
 
@@ -313,11 +313,11 @@ Each lap has its own song (`src/data/music.ts`; the files are in `src/audio/musi
 | Mars Crater Run | "Martian Shuffle" |
 | Moon Rift Run | "Siren in the Void" |
 
-Meme mode is opt-in, for a link that asks: `?meme` (it stays through lap switches). It plays the meme pack's voice reactions, and Red Mesa plays its meme song. N turns it off and on, swapping Red Mesa's song mid-race. Without `?meme`, nobody hears the meme clips or the meme song, and their files aren't fetched. The proving grid plays Red Mesa's song.
+Meme mode is opt-in, for a link that asks: `?meme` (it stays through lap switches). It adds the voice notes on top of the game's voices ([Voices](#voices)), and Red Mesa plays its meme song. N turns it off and on, swapping Red Mesa's song mid-race. Without `?meme`, nobody hears the meme clips or the meme song, and their files aren't fetched. The proving grid plays Red Mesa's song.
 
 **The radio.** In the paddock, RADIO in the dock (under QUALITY) opens the stations as cards: each song (its card inks the song's loudness over its length), ALL (the songs shuffled, one after another) and OFF. The pick is remembered per lap (`rcng.radio`); LOCAL is the default. The sheet shows the picked (or hovered) station's song and every lap's pick. On the road, Y seeks the next station: LOCAL, the other songs in card order, ALL, OFF. The song's name shows on the race console's feed line for 5 s at the green light, on a seek and when ALL moves on (on the proving grid, on the pod's message line); a wreck's line keeps the feed. In meme mode the meme song is a sixth card, and Red Mesa's LOCAL.
 
-The station starts from the top at the green light: the grid is silent, the song comes in with GO. A song loops until a restart or the paddock fades it out. On the proving grid it starts as you drive out. It streams through an `<audio>` element into the mix's master, so M mutes it with everything else. Each song is trimmed to the same loudness (its LUFS is in `music.songs`). `scripts/music-data.mjs` measures a new song's length, loudness and shapes. They sit about 7 dB under the voice reactions and dip another 8 dB while one speaks. Songs go in without tags or cover art: the repo is public, and a song's tags can carry an account name.
+The station starts from the top at the green light: the grid is silent, the song comes in with GO. A song loops until a restart or the paddock fades it out. On the proving grid it starts as you drive out. It streams through an `<audio>` element into the mix's master, so M mutes it with everything else. Each song is trimmed to the same loudness (its LUFS is in `music.songs`). `scripts/music-data.mjs` measures a new song's length, loudness and shapes. They sit about 7 dB under the voices and dip another 8 dB while one speaks. Songs go in without tags or cover art: the repo is public, and a song's tags can carry an account name.
 
 ## The look
 
@@ -391,14 +391,14 @@ src/vehicle    Player (input → controls), rigCar (a split-screen guest's car, 
 src/world      World (map engine entry), Tent (the paddock), Dust (puffs, spray, foam and the haze they leave), noise, TestTrack (?map=proving)
 src/world/map  types (MapDef), Track, Terrain, Scenery; the look: groundLook + groundNoise (terrain detail, wet banks), trail, relief, TrackMarks (tyre marks), waterLook
 src/world/maps index (the lap registry), laps (each lap's outline, length and mix for the garage, without building it), redMesa — the first lap, mars — Mars Crater Run, moon — Moon Rift Run
-src/race       Race — the start, the clock, the flag; LapRun — one player's laps, gates, sectors and best lap; Standings — every car's progress, the running order, time gaps; PaceNotes — the lap as rally calls
+src/race       Race — the start, the clock, the flag; LapRun — one player's laps, gates, sectors and best lap; Standings — every car's progress, the running order, time gaps; RaceCalls — the lap announcer and the running order's calls; PaceNotes — the lap as rally calls
 src/render     Stage (WebGPU renderer, lights, shadows, sky), FollowCamera (isometric, chase, showroom, shake), cameraViews (the road views' settings), Look (post), quality (the tiers and Auto), DayCycle (day and night), air (lamps and dust, shared), soft (soft particle edges)
-src/combat     Combat (weapons, rounds, bombs, blasts, damage, wrecks), Combatant, ArmsVisual (the arsenal on a car), Rivals (AI cars), Fx (tracers, smoke, sparks, folio fireballs), Sfx (WebAudio), Announcer (kill callouts)
-src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the engine hum, whine and tyre synth, on the audio thread), hall (the reverb), Music (the radio: each lap's station; the files in music/)
+src/combat     Combat (weapons, rounds, bombs, blasts, damage, wrecks), Combatant, ArmsVisual (the arsenal on a car), Rivals (AI cars), Fx (tracers, smoke, sparks, folio fireballs), Sfx (WebAudio, and the voices' lines), Announcer (kill callouts), Reactions (the fight's moments for the voices)
+src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the engine hum, whine and tyre synth, on the audio thread), hall (the reverb), VoiceSpace (the room and echoes the voices play in; the clips in voice/), Music (the radio: each lap's station; the files in music/)
 src/ui/kit     the dash kit: tokens.css (grid, radii, type, depth), skins (per car, with its pod palette), Sheet (SVG at 1:1), Eye, Tach, Pixels, ModeSwitch, Cells, CountWindow, icons, housings
 src/ui/hud     Hud (assembly), signals (engine → HUD contract), modules (housings, slots, layouts), Pod + podModules, Nav (pace-note route), Console + consoleModules, TrackMap, WorldLayer (tags, lock, marker), messages, layout (1–4 seats), KeyStrip, Gallery (?ui=kit)
 src/ui         Builder (paddock, in the car's skin; its LAP step and QUALITY dock), CameraPanel (Esc on the road), SeatsPanel (split screen's players), Curtain (the lap switch's), Debug
-src/data       vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), music (each lap's song, the radio's songs and their shapes, the mix), pad (sticks, rumble), parts, arsenal, paint, build — the game's tuning lives here
+src/data       vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), reactions (what the voices say, and when), music (each lap's song, the radio's songs and their shapes, the mix), pad (sticks, rumble), parts, arsenal, paint, build — the game's tuning lives here
 art/           refs, palette, Blender build scripts (cars, rig, tyres, engines, arsenal), raw exports, .blend
 ```
 
