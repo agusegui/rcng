@@ -100,9 +100,10 @@ export interface VehicleSpec {
         suspensionHeights: Record<SuspensionState, number>
         suspensionStiffness: Record<SuspensionState, number>
         /**
-         * Jump (Space): upward velocity change delivered through each wheel in contact
-         * (a quarter per wheel), along the chassis up axis. Replaces folio's 1 m
-         * suspension extension, which a visible linkage can't follow.
+         * Jump (Space): upward velocity change along the chassis up axis, through the centre of
+         * mass (a quarter for each wheel in contact), so every car hops level
+         * (VehiclePhysics.jump). Replaces folio's 1 m suspension extension, which a visible
+         * linkage can't follow.
          */
         jumpVelocity: number
         /** Visual wheel travel the suspension rig can follow, chassis space (metres). */

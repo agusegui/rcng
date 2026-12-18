@@ -17,6 +17,8 @@
 //   steering is a handbrake, and in a slide the front wheels self-steer toward the way the car goes.
 // - The tach runs through an automatic gearbox (data/drivetrain.ts `gearbox`) for the HUD and the
 //   engine's sound; the pull itself stays one smooth curve over road speed.
+// - The jump is a level hop (`jump`): a kick through the centre of mass that lets go of the car's
+//   spin and flies without drag. Folio's pushed through the springs, level only on its own car.
 
 import * as THREE from 'three/webgpu'
 import { clamp, lerp, smallestAngle } from '../core/maths'
@@ -105,6 +107,11 @@ const RELIEF_KNOCK = 1.5
 const SIDE_STIFFNESS = { parked: 2, rolling: 3 }
 /** Speeds (sim units, ≈ 7 → 22 km/h) over which the parked limit gives way to the rolling one. */
 const PARKED_SPEED = [1, 3] as const
+
+/** Folio's drag on the chassis: always on, except through a hop's flight (`jump`). */
+const LINEAR_DAMPING = 0.1
+/** Physics seconds a hop has to leave the ground before its flight is called off. */
+const HOP_RISE = 0.3
 
 export interface FittedParts {
     engine: EngineTune
@@ -204,10 +211,14 @@ export class VehiclePhysics {
     speed = 0
     forwardSpeed = 0
     goingForward = true
+    /** Speed in the chassis' own plane (sim units): travel, without a fall's or a bounce's. */
+    private planarSpeed = 0
     upsideDownRatio = 0
     wheelsInContact = 0
 
     readonly mass: number
+    /** A hop (`jump`): rising until the wheels leave the ground (`left` physics seconds at most), then flying until they're back. */
+    private hop: { phase: 'rising' | 'flying'; left: number } | null = null
     private flipState = { inAir: false, previousZ: 0, accumulatedZ: 0, previousX: 0, accumulatedX: 0 }
     flips = 0
 
@@ -225,7 +236,7 @@ export class VehiclePhysics {
         const bodyDesc = rapier.RigidBodyDesc.dynamic()
             .setTranslation(spawn.x, spawn.y, spawn.z)
             .setCanSleep(false)
-            .setLinearDamping(0.1)
+            .setLinearDamping(LINEAR_DAMPING)
             .setAngularDamping(0.1)
         this.body = world.createRigidBody(bodyDesc)
 
@@ -404,7 +415,7 @@ export class VehiclePhysics {
         if (coasting) brake = drive.idleBrake * (inGear && !this.disabled ? 1 + (mode.engineBrake - 1) * engine.torque : 1)
 
         let engineAllowed = inGear
-        if (this.speed > 0.5 && ((controls.accelerating > 0 && !this.goingForward) || (controls.accelerating < 0 && this.goingForward))) {
+        if (this.planarSpeed > 0.5 && ((controls.accelerating > 0 && !this.goingForward) || (controls.accelerating < 0 && this.goingForward))) {
             brake = drive.reverseBrake
             engineAllowed = false
         }
@@ -675,9 +686,13 @@ export class VehiclePhysics {
 
         const dt = Math.max(ticker.deltaScaled, 1e-5)
         this.speed = this.velocity.length() / dt
-        const forwardRatio = this.speed > 1e-4 ? this.velocity.clone().normalize().dot(this.forward) : 1
-        this.goingForward = forwardRatio > 0.5
-        this.forwardSpeed = this.speed * forwardRatio
+        this.forwardSpeed = this.velocity.dot(this.forward) / dt
+        // The way it's going, read in its own plane: a fall or a bounce along its up axis isn't
+        // travel. Read off the whole velocity, a hop's landing at a crawl came down "reversing"
+        // (the drop outran the roll): the reverse brake bit and the engine cut as it landed.
+        const lift = this.velocity.dot(this.upward) / dt
+        this.planarSpeed = Math.sqrt(Math.max(0, this.speed * this.speed - lift * lift))
+        if (this.planarSpeed > 0.2) this.goingForward = this.forwardSpeed / this.planarSpeed > 0.5
         this.upsideDownRatio = this.upward.y * -0.5 + 0.5
 
         let inContact = 0
@@ -690,6 +705,17 @@ export class VehiclePhysics {
         })
         this.wheelsInContact = inContact
         this.trackFlips()
+
+        // Off the ground, a hop lets go of any spin its last steps on it picked up: the springs and
+        // the relief's knocks under the last wheels to leave (dirt, sand) turned it up to 26° in the air
+        const hop = this.hop
+        if (hop?.phase === 'rising') {
+            hop.left -= dt
+            if (inContact === 0) {
+                hop.phase = 'flying'
+                this.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+            } else if (hop.left <= 0) this.endHop()
+        } else if (hop && inContact > 0) this.endHop()
     }
 
     /** Folio's flip detection: a full barrel roll while airborne, landing on all four. */
@@ -713,21 +739,30 @@ export class VehiclePhysics {
     }
 
     /**
-     * Hop: each wheel in contact pushes a quarter of the jump impulse along the chassis
-     * up axis at its hard point, so a car on two wheels gets half a jump and a twist,
-     * like folio's spring-driven version. Returns false when airborne.
+     * Hop: a kick along the chassis up axis through the centre of mass, a quarter of the jump for
+     * each wheel in contact (a car on two wheels gets half a jump). The car leaves without its
+     * spin and flies without the chassis' drag, so it lands as it left: level, pointing the way
+     * it's going, at the speed it had, still driving. Returns false when airborne.
+     *
+     * Folio's spring-driven jump pushed at each wheel's hard point. That's level only with the
+     * centre of mass midway between the axles, as on the Buggy: every other car's sits 7–15 cm
+     * fore or aft, and on its unit inertia the push pitched it 40–90° in a hop, a full flip at
+     * speed. A turn kept in the air swung the nose off the car's path: a hop at full lock came
+     * down 50° sideways and scrubbed off half its speed.
      */
     jump(): boolean {
         if (this.wheelsInContact === 0) return false
-        const share = (this.mass * this.spec.wheels.jumpVelocity) / 4
-        const impulse = this.upward.clone().multiplyScalar(share)
-        const translation = this.body.translation()
-        for (const wheel of this.wheels) {
-            if (!wheel.inContact) continue
-            const point = wheel.basePosition.clone().applyQuaternion(this.quaternion).add(translation as THREE.Vector3)
-            this.body.applyImpulseAtPoint(impulse, point, true)
-        }
+        this.body.applyImpulse(this.upward.clone().multiplyScalar((this.mass * this.spec.wheels.jumpVelocity * this.wheelsInContact) / 4), true)
+        this.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+        this.body.setLinearDamping(0)
+        this.hop = { phase: 'rising', left: HOP_RISE }
         return true
+    }
+
+    /** The hop's over (landed, or never left the ground): the drag is back. */
+    private endHop(): void {
+        this.hop = null
+        this.body.setLinearDamping(LINEAR_DAMPING)
     }
 
     /** Folio's unflip: hop + torque that rights the car. */
@@ -766,5 +801,14 @@ export class VehiclePhysics {
         this.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
         this.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
         this.position.copy(position)
+        if (this.hop) this.endHop()
+        // Its wheels touch nothing until the next step finds the ground here. Their contacts were
+        // where the car stood before, and the relief pushes at the contact point: the first step
+        // after a respawn pushed there, ~60 m off, and spun the car 7–13 rad/s on the spot.
+        for (const wheel of this.wheels) {
+            wheel.inContact = false
+            wheel.reliefLive = false
+        }
+        this.wheelsInContact = 0
     }
 }

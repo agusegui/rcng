@@ -132,7 +132,7 @@ Each view draws its own shadows and runs its own post at its own size, so four v
 
 **The camera panel** (Esc on the road) sets either view by hand, on the live picture. Drag to orbit (round the car, and up or down), scroll to move in or out, and right-drag (or ⌥-drag) to move the car up or down the screen. Its rows show each setting and set it too, the lens included, with a tick where the view ships. The tabs (or C) pick the view. Nothing stops while it's open, so a setting can be tried at speed. Every seat in a view shares its settings. The device keeps only what differs from the defaults (`rcng.camera`), so a better default still reaches every setting nobody changed, and Reset goes back to them. Defaults and ranges are in `src/render/cameraViews.ts`. The new chase shows more of the world for a little more work: on the start grid at High, 9.2 ms a frame against the old chase's 8.7, and 345 draw calls against 333.
 
-**Jump** is an upward impulse through each wheel in contact (`wheels.jumpVelocity`). Apex ≈ 1.8 m, matching folio's hop. Folio extends the suspension 1.6 m instead, which no visible linkage can follow.
+**Jump** is an upward kick through the car's centre of mass, a quarter of `wheels.jumpVelocity` for each wheel in contact. The car leaves without its spin and flies without drag, so every car hops level and lands the way it was going, at the speed it had. Apex ≈ 1.8 m, matching folio's hop. Folio extends the suspension 1.6 m instead, which no visible linkage can follow.
 
 `?car=safari02` picks the starting car. Otherwise the game loads the last car you chose, which is stored as `rcng.car`. Swapping cars on a lap puts the new car back on the grid.
 
