@@ -269,6 +269,8 @@ async function start() {
         backend: stage.backend,
         showStats: params.has('fps') || params.has('debug'),
     })
+    // The radio's song names on the console's feed (the proving grid's on the pod's line)
+    music.onLine = (line, short) => hud.radio(line, short)
 
     // Kill callouts on the message line; the voice pack's reactions to the fight's moments
     const announcer = new Announcer(combat)
@@ -369,6 +371,17 @@ async function start() {
             partsPreview = change
             void fitParts()
             previewArmor()
+        },
+        radio: {
+            cards: () => music.cards(),
+            station: () => music.station,
+            short: () => music.short,
+            lap: () => world?.def.name ?? music.lapLabel, // the proving grid plays Red Mesa's pick
+            picks: () => music.lapPicks(),
+            onPick: (station) => {
+                music.pick(station)
+                builder.refreshRadio()
+            },
         },
         quality: {
             mode: () => quality.mode,
@@ -1026,7 +1039,10 @@ async function start() {
         if (name === 'respawn') return void (padJoin() || respawn())
         if (name === 'mute') return hud.notice(combat.sfx.toggleMute() ? 'SOUND OFF' : 'SOUND ON')
         if (name === 'voices') return hud.notice(combat.sfx.toggleVoices() ? 'VOICES ON' : 'VOICES OFF')
-        if (name === 'music') return hud.notice(music.toggle() ? 'MUSIC ON' : 'MUSIC OFF')
+        if (name === 'music') {
+            music.seek() // Y: the next station, on the road or in the paddock
+            return builder.refreshRadio()
+        }
         if (name === 'settings') return setCameraPanel(!cameraPanel.isOpen)
         if (name === 'time') return void hud.notice(stage.cycle ? stage.cycle.nextMode() : TIME ? 'TIME: FIXED HERE' : 'TIME: OFF')
         if (name === 'jump') return vehicle.upsideDownRatio > 0.3 ? vehicle.unflip() : void vehicle.jump()

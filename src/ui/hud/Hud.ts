@@ -80,6 +80,10 @@ export class Hud {
     private time = 0
     private lights = { count: 0, green: false }
     private feedUntil = 0
+    /** A wreck's line holds the feed until then: the radio's waits. */
+    private wreckUntil = 0
+    /** The radio's line, shown on the next frame (the clock is still at the paddock's when you drive out). */
+    private radioLine: { line: string; short: string } | null = null
     private orderAt = -1
     private driveSince = 0
     private frames = 0
@@ -155,6 +159,21 @@ export class Hud {
         for (const d of this.drivers) d.messages.push(text, 'info', seconds, this.time)
     }
 
+    /**
+     * The radio's line (a song starting, a seek): the console's feed for 5 s, unless a wreck holds
+     * it. Without a console (the proving grid), every seat's message line gets the short one.
+     */
+    radio(line: string, short: string): void {
+        if (!this.root.classList.contains('is-hidden')) this.radioLine = { line, short }
+    }
+
+    private showRadio({ line, short }: { line: string; short: string }): void {
+        if (!this.console) return this.notice(short.toUpperCase())
+        if (this.time < this.wreckUntil) return
+        this.console.setFeed(line)
+        this.feedUntil = this.time + 5
+    }
+
     /** A line on every seat's message line but `except`'s (who won, told to the rest). */
     tell(text: string, tone: Message['tone'], seconds: number, except: Combatant | null = null): void {
         for (const d of this.drivers) if (d.seat.combatant !== except) d.messages.push(text, tone, seconds, this.time)
@@ -192,7 +211,7 @@ export class Hud {
         combat.events.on('wreck', (victim, by) => {
             const line = by && by !== victim ? `${this.nameOf(by)} WRECKED ${this.nameOf(victim)}` : `${this.nameOf(victim)} WRECKED ${victim.isPlayer && this.drivers.length === 1 ? 'YOURSELF' : 'ITSELF'}`
             this.console?.setFeed(line)
-            this.feedUntil = this.time + 5
+            this.feedUntil = this.wreckUntil = this.time + 5
         })
     }
 
@@ -254,6 +273,8 @@ export class Hud {
     update(dt: number, elapsed: number, timeScale: number, theta: number): void {
         this.time = elapsed
         const { race, combat, standings } = this.options
+        if (this.radioLine) this.showRadio(this.radioLine)
+        this.radioLine = null
 
         for (const d of this.drivers) this.updateDriver(d, dt, timeScale)
 

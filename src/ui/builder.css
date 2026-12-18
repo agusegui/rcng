@@ -329,6 +329,39 @@
     background: linear-gradient(90deg, rgb(35 33 28 / 0.14) 4px, transparent 4px) 0 0 / 6px 100% repeat-x;
 }
 
+/* A song's shape: its loudness over its length, a column of cells each, inked on the lightbox */
+.bd-box.is-shape {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.bd-box.is-shape svg {
+    display: block;
+}
+
+.bd-shape-off,
+.bd-shape-on {
+    fill: none;
+    stroke: #23211c;
+    stroke-width: 4px;
+    stroke-dasharray: 4 2;
+}
+
+.bd-shape-off {
+    stroke-opacity: 0.14;
+}
+
+/* On the sheet, lit in the lamp */
+.bd-song .bd-shape-off,
+.bd-song .bd-shape-on {
+    stroke: var(--sk-lamp);
+}
+
+.bd-song .bd-shape-off {
+    stroke-opacity: 0.12;
+}
+
 /* A lap from above, inked on the lightbox: a soft road under a fine line, the start across it */
 .bd-box.is-lap svg {
     display: block;
@@ -416,6 +449,10 @@
 
 .bd-readout .is-lit {
     color: var(--sk-lamp);
+}
+
+.bd-readout b.is-dim {
+    opacity: 0.22;
 }
 
 .bd-chips {
@@ -507,6 +544,44 @@
 
 .bd-stats {
     padding: 8px;
+}
+
+/* RADIO's sheet: the song and its shape, then each lap's pick (this lap's lit) */
+.bd-song {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 8px 8px;
+}
+
+.bd-song-name {
+    font: 900 11px / 12px var(--font-lcd);
+    text-transform: uppercase;
+    color: var(--sk-lamp);
+}
+
+.bd-song-shape svg {
+    display: block;
+}
+
+.bd-stats.is-picks .bd-line {
+    height: 12px;
+}
+
+.bd-stats.is-picks .bd-line span {
+    flex-basis: 48px;
+    color: var(--bone);
+    opacity: 0.5;
+}
+
+.bd-stats.is-picks .bd-line b {
+    text-transform: uppercase;
+    opacity: 0.5;
+}
+
+.bd-stats.is-picks .bd-line.is-here span,
+.bd-stats.is-picks .bd-line.is-here b {
+    opacity: 1;
 }
 
 .bd-lines {

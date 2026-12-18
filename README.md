@@ -98,7 +98,7 @@ pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 | Drop a bomb | Q or L | L1 (LB) |
 | Mute | M | |
 | Voice reactions off / on (remembered; with `?meme`, meme mode) | N | |
-| Music off / on (remembered) | Y | |
+| Radio: the next station (LOCAL → songs → ALL → OFF) | Y | |
 | Time of day: system → local hour → day → dusk → night → dawn (remembered) | H | |
 | Next car | V, or ‹ › in the paddock header | |
 | Respawn (at the last checkpoint on a lap; in the tent, back on the deck) | R | Create (View) |
@@ -304,7 +304,7 @@ M mutes all of it.
 
 ## Music
 
-Each lap has its own song (`src/data/music.ts`; the files are in `src/audio/music/`):
+Each lap has its own song (`src/data/music.ts`; the files are in `src/audio/music/`), its LOCAL station on the radio:
 
 | Lap | Song |
 |---|---|
@@ -314,7 +314,9 @@ Each lap has its own song (`src/data/music.ts`; the files are in `src/audio/musi
 
 Meme mode is opt-in, for a link that asks: `?meme` (it stays through lap switches). It plays the meme pack's voice reactions, and Red Mesa plays its meme song. N turns it off and on, swapping Red Mesa's song mid-race. Without `?meme`, nobody hears the meme clips or the meme song, and their files aren't fetched. The proving grid plays Red Mesa's song.
 
-A song starts from the top at the green light: the grid is silent, the song comes in with GO. It loops until a restart or the paddock fades it out. On the proving grid it starts as you drive out. It streams through an `<audio>` element into the mix's master, so M mutes it with everything else. Y turns just the music off and on (remembered as `rcng.music`). Each song is trimmed to the same loudness (its LUFS is in `music.loudness`). They sit about 7 dB under the voice reactions and dip another 8 dB while one speaks. Songs go in without tags or cover art: the repo is public, and a song's tags can carry an account name.
+**The radio.** In the paddock, RADIO in the dock (under QUALITY) opens the stations as cards: each song (its card inks the song's loudness over its length), ALL (the songs shuffled, one after another) and OFF. The pick is remembered per lap (`rcng.radio`); LOCAL is the default. The sheet shows the picked (or hovered) station's song and every lap's pick. On the road, Y seeks the next station: LOCAL, the other songs in card order, ALL, OFF. The song's name shows on the race console's feed line for 5 s at the green light, on a seek and when ALL moves on (on the proving grid, on the pod's message line); a wreck's line keeps the feed. In meme mode the meme song is a sixth card, and Red Mesa's LOCAL.
+
+The station starts from the top at the green light: the grid is silent, the song comes in with GO. A song loops until a restart or the paddock fades it out. On the proving grid it starts as you drive out. It streams through an `<audio>` element into the mix's master, so M mutes it with everything else. Each song is trimmed to the same loudness (its LUFS is in `music.songs`). `scripts/music-data.mjs` measures a new song's length, loudness and shapes. They sit about 7 dB under the voice reactions and dip another 8 dB while one speaks. Songs go in without tags or cover art: the repo is public, and a song's tags can carry an account name.
 
 ## The look
 
@@ -391,11 +393,11 @@ src/world/maps index (the lap registry), laps (each lap's outline, length and mi
 src/race       Race — the start, the clock, the flag; LapRun — one player's laps, gates, sectors and best lap; Standings — every car's progress, the running order, time gaps; PaceNotes — the lap as rally calls
 src/render     Stage (WebGPU renderer, lights, shadows, sky), FollowCamera (isometric, chase, showroom, shake), cameraViews (the road views' settings), Look (post), quality (the tiers and Auto), DayCycle (day and night), air (lamps and dust, shared), soft (soft particle edges)
 src/combat     Combat (weapons, rounds, bombs, blasts, damage, wrecks), Combatant, ArmsVisual (the arsenal on a car), Rivals (AI cars), Fx (tracers, smoke, sparks, folio fireballs), Sfx (WebAudio), Announcer (kill callouts)
-src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the engine hum, whine and tyre synth, on the audio thread), hall (the reverb), Music (each lap's song; the files in music/)
+src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the engine hum, whine and tyre synth, on the audio thread), hall (the reverb), Music (the radio: each lap's station; the files in music/)
 src/ui/kit     the dash kit: tokens.css (grid, radii, type, depth), skins (per car, with its pod palette), Sheet (SVG at 1:1), Eye, Tach, Pixels, ModeSwitch, Cells, CountWindow, icons, housings
 src/ui/hud     Hud (assembly), signals (engine → HUD contract), Pod, Nav (pace-note route), Console, TrackMap, WorldLayer (tags, lock, marker), messages, layout (1–4 seats), KeyStrip, Gallery (?ui=kit)
 src/ui         Builder (paddock, in the car's skin; its LAP step and QUALITY dock), CameraPanel (Esc on the road), SeatsPanel (split screen's players), Curtain (the lap switch's), Debug
-src/data       vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), music (each lap's song, the mix), pad (sticks, rumble), parts, arsenal, paint, build — the game's tuning lives here
+src/data       vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), music (each lap's song, the radio's songs and their shapes, the mix), pad (sticks, rumble), parts, arsenal, paint, build — the game's tuning lives here
 art/           refs, palette, Blender build scripts (cars, rig, tyres, engines, arsenal), raw exports, .blend
 ```
 

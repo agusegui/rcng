@@ -20,15 +20,17 @@ import { customPaintPrice, liveries, swatches, type PaintColors } from '../data/
 import { blockOrder, camOrder, families, intakeOrder, type EngineBuild } from '../data/engines'
 import { shockOrder, shocks, turboOrder, turbos } from '../data/parts'
 import { tireOrder, tires } from '../data/tires'
+import type { Station } from '../data/music'
 import type { VehicleId, VehicleSpec } from '../data/vehicles'
 import { modeOrder, pixelRatio, tierPixels, tiers, type QualityMode, type QualityTier } from '../render/quality'
 import type { LapPreview } from '../world/maps/laps'
+import type { LapPick, StationCard } from '../audio/Music'
 import { formatTime } from './hud/messages'
 import { skinVars } from './kit/skins'
 import './kit/tokens.css'
 import './builder.css'
 
-export type Category = 'lap' | 'car' | 'paint' | 'tire' | 'block' | 'cams' | 'intake' | 'turbo' | 'shocks' | 'gun' | 'rockets' | 'bombs' | 'armor' | 'quality'
+export type Category = 'lap' | 'car' | 'paint' | 'tire' | 'block' | 'cams' | 'intake' | 'turbo' | 'shocks' | 'gun' | 'rockets' | 'bombs' | 'armor' | 'quality' | 'radio'
 
 /** In ↑ ↓ order. The lap and the car are steps, so they have no rail row; the parts sit in the rail's four groups, the settings in the dock. */
 const categories: { id: Category; label: string; group?: 'body' | 'engine' | 'chassis' | 'arsenal' }[] = [
@@ -46,10 +48,11 @@ const categories: { id: Category; label: string; group?: 'body' | 'engine' | 'ch
     { id: 'bombs', label: 'Bombs', group: 'arsenal' },
     { id: 'armor', label: 'Armor', group: 'arsenal' },
     { id: 'quality', label: 'Quality' },
+    { id: 'radio', label: 'Radio' },
 ]
 
 /** The settings: rows in the dock, not the rail. */
-const settings: Category[] = ['quality']
+const settings: Category[] = ['quality', 'radio']
 
 /** The engine categories are the hood ones: they open the bay. */
 export const engineCategories: Category[] = ['block', 'cams', 'intake', 'turbo']
@@ -62,6 +65,7 @@ interface Change {
     car?: VehicleId
     build?: Partial<Build>
     quality?: QualityMode
+    radio?: Station
 }
 
 interface Card {
@@ -75,8 +79,12 @@ interface Card {
     outline?: string
     /** A quality tier's cost on this screen, as lit cells of 16, inked on the lightbox. */
     meter?: number
+    /** A song's loudness over its length, as columns of lit cells (0–8), inked on the lightbox. */
+    shape?: number[]
     /** What the readout shows where a part shows its fit (a car's code). */
     tag?: string
+    /** The tag unlit (OFF's length). */
+    dim?: boolean
     /** Null: not for sale (cars). */
     price: number | null
     /** The readout's right side in place of the price (a lap's best time); lit on the fitted card. */
@@ -107,8 +115,22 @@ export interface BuilderOptions {
     onCategory?: (category: Category) => void
     /** A card is hovered (its build change), or no longer (null): try it on without fitting it. */
     onPreview?: (change: Partial<Build> | null) => void
-    /** The QUALITY dock (none: no dock). */
+    /** The QUALITY dock row (none: no row). */
     quality?: QualityOptions
+    /** The RADIO dock row (none: no row). */
+    radio?: RadioOptions
+}
+
+export interface RadioOptions {
+    /** The stations, in card order, and the lap's pick. */
+    cards: () => StationCard[]
+    station: () => Station
+    /** The dock's value: LOCAL, DUST, ALL, OFF. */
+    short: () => string
+    /** The lap whose pick it is, and every lap's pick. */
+    lap: () => string
+    picks: () => LapPick[]
+    onPick: (station: Station) => void
 }
 
 export interface QualityOptions {
@@ -145,6 +167,7 @@ export class Builder {
     private readonly fitTotal: HTMLElement
     private readonly fitRows: HTMLElement
     private readonly fitNote: HTMLElement
+    private readonly songWell: HTMLElement
     private readonly docks = new Map<Category, HTMLElement>()
     private category: Category = 'tire'
     /** The part category the PARTS step goes back to. */
@@ -164,7 +187,7 @@ export class Builder {
             `<div class="bd">
                 <div class="bd-left">
                     <nav class="bd-rail bd-housing"></nav>
-                    ${options.quality ? '<nav class="bd-dock bd-housing"></nav>' : ''}
+                    ${options.quality || options.radio ? '<nav class="bd-dock bd-housing"></nav>' : ''}
                 </div>
                 <div class="bd-mid">
                     <nav class="bd-steps">
@@ -184,6 +207,7 @@ export class Builder {
                             <div class="bd-fit-head"><b class="bd-fit-total"></b><small class="bd-fit-note">vs stock</small></div>
                             <div class="bd-lines bd-fit-rows"></div>
                         </div>
+                        <div class="bd-well bd-song"><b class="bd-song-name"></b><div class="bd-song-shape"></div></div>
                         <div class="bd-well bd-lines bd-stats"></div>
                     </aside>
                     <div class="bd-go-housing bd-housing"><button class="bd-go" type="button">${go}</button></div>
@@ -199,6 +223,7 @@ export class Builder {
         this.fitTotal = root.querySelector('.bd-fit-total')!
         this.fitRows = root.querySelector('.bd-fit-rows')!
         this.fitNote = root.querySelector('.bd-fit-note')!
+        this.songWell = root.querySelector('.bd-song')!
         this.steps = {
             lap: root.querySelector<HTMLElement>('[data-step="lap"]') ?? undefined,
             car: root.querySelector<HTMLElement>('[data-step="car"]')!,
@@ -231,7 +256,7 @@ export class Builder {
         }
 
         const dock = root.querySelector('.bd-dock')
-        for (const id of dock ? settings : []) {
+        for (const id of dock ? settings.filter((id) => options[id as 'quality' | 'radio']) : []) {
             const row = document.createElement('button')
             row.type = 'button'
             row.className = 'bd-row bd-setting'
@@ -317,7 +342,7 @@ export class Builder {
 
     /** ↑ ↓: previous / next category (the car sits above Paint). */
     stepCategory(step: number): void {
-        const order = categories.filter((c) => c.id !== 'lap' || this.options.laps?.length)
+        const order = categories.filter((c) => (c.id !== 'lap' || this.options.laps?.length) && (!settings.includes(c.id) || this.docks.has(c.id)))
         const index = order.findIndex((c) => c.id === this.category)
         this.setCategory(order[(index + step + order.length) % order.length].id)
     }
@@ -360,6 +385,7 @@ export class Builder {
         if (change.car) this.options.onSelectCar(change.car)
         if (change.build) this.options.onChange(change.build)
         if (change.quality) this.options.quality?.onPick(change.quality)
+        if (change.radio) this.options.radio?.onPick(change.radio)
     }
 
     /** After a quality change (a pick, or Auto stepping down): the dock, the cards, the sheet. */
@@ -367,6 +393,14 @@ export class Builder {
         if (!this.car) return
         this.renderRail()
         if (this.category === 'quality') this.renderCards()
+        this.renderSheet()
+    }
+
+    /** After a station change (a card, or Y): the dock, the cards, the sheet. */
+    refreshRadio(): void {
+        if (!this.car) return
+        this.renderRail()
+        if (this.category === 'radio') this.renderCards()
         this.renderSheet()
     }
 
@@ -386,6 +420,8 @@ export class Builder {
         const quality = this.options.quality
         const value = this.docks.get('quality')?.querySelector('b')
         if (quality && value) value.textContent = quality.mode() === 'auto' ? 'Auto' : tiers[quality.mode() as keyof typeof tiers].name
+        const radio = this.docks.get('radio')?.querySelector('b')
+        if (radio && this.options.radio) radio.textContent = this.options.radio.short()
         this.rows.get('cams')!.textContent = families[this.car.id].camLabel
     }
 
@@ -421,6 +457,8 @@ export class Builder {
               ? `<div class="bd-box is-lap">${card.outline}</div>`
               : card.meter !== undefined
                 ? `<div class="bd-box is-meter"><i class="bd-cells is-ink"><em style="width:${cellWidth(card.meter)}px"></em></i></div>`
+              : card.shape
+                ? `<div class="bd-box is-shape">${shapeSvg(card.shape)}</div>`
               : `<div class="bd-box${card.cover ? ' is-cover' : ''}">${card.thumb ? `<img src="${card.thumb}" alt="" draggable="false">` : ''}</div>`
         const chips =
             card.custom && card.fitted
@@ -433,7 +471,7 @@ export class Builder {
                       )
                       .join('')}</div>`
                 : ''
-        const left = fit !== null ? `<b class="${tone(fit)}">${percent(fit)}</b>` : card.tag ? `<b>${card.tag}</b>` : '<b></b>'
+        const left = fit !== null ? `<b class="${tone(fit)}">${percent(fit)}</b>` : card.tag ? `<b class="${card.dim ? 'is-dim' : ''}">${card.tag}</b>` : '<b></b>'
         const right =
             card.note !== undefined
                 ? `<span class="${card.fitted ? 'is-lit' : ''}">${card.note}</span>`
@@ -517,6 +555,8 @@ export class Builder {
                 return armorOrder.map((id) => part(armors[id], `/ui/parts/${car}-armor-${id}.jpg`, armors[id].price, build.armor === id, { armor: id }))
             case 'quality':
                 return this.qualityCards()
+            case 'radio':
+                return this.radioCards()
         }
     }
 
@@ -544,6 +584,44 @@ export class Builder {
                 change: { quality: id },
             }
         })
+    }
+
+    /** The radio's cards: each station's shape and length; the picked one's ON, the rest say whose song it is. */
+    private radioCards(): Card[] {
+        const radio = this.options.radio
+        if (!radio) return []
+        const station = radio.station()
+        return radio.cards().map((card) => ({
+            name: card.name,
+            tagline: card.tagline,
+            shape: card.card,
+            tag: card.length === null ? '-:--' : clock(card.length),
+            dim: card.length === null,
+            price: null,
+            note: card.station === station ? (card.station === 'off' ? '' : 'On') : card.home,
+            fitted: card.station === station,
+            change: { radio: card.station },
+        }))
+    }
+
+    /**
+     * RADIO's sheet: the lap, the hovered (else picked) station's song and its shape, then every
+     * lap's pick, this one's lit.
+     */
+    private renderRadioSheet(hovered: Station | undefined): void {
+        const radio = this.options.radio!
+        const cards = radio.cards()
+        const shown = cards.find((card) => card.station === (hovered ?? radio.station())) ?? cards[0]
+        this.trackName.style.display = ''
+        this.fitWell.style.display = 'none'
+        this.trackName.textContent = radio.lap()
+        this.songWell.querySelector('.bd-song-name')!.textContent = shown.name
+        this.songWell.querySelector('.bd-song-shape')!.innerHTML = shapeSvg(shown.sheet)
+        this.stats.classList.add('is-picks')
+        this.stats.innerHTML = radio
+            .picks()
+            .map((pick) => `<div class="bd-line${pick.here ? ' is-here' : ''}"><span>${pick.label}</span><b>${pick.pick}</b></div>`)
+            .join('')
     }
 
     /** Cards for one engine part: the whole engine with that part in, the other two as fitted. */
@@ -598,9 +676,13 @@ export class Builder {
         if (!this.car) return
         const preview = this.preview
         const settingsOpen = settings.includes(this.category)
-        this.stats.style.display = settingsOpen ? 'none' : ''
+        const radioOpen = this.category === 'radio' && !!this.options.radio
+        this.stats.style.display = settingsOpen && !radioOpen ? 'none' : ''
+        this.songWell.style.display = radioOpen ? '' : 'none'
+        this.stats.classList.remove('is-picks')
         this.fitNote.textContent = settingsOpen ? 'fps' : 'vs stock'
         if (this.category === 'quality' && this.options.quality) return this.renderQualitySheet(preview?.quality)
+        if (radioOpen) return this.renderRadioSheet(preview?.radio)
         const target: Build = preview?.build ? { ...this.build, ...preview.build } : this.build
 
         // The lap it's judged on: a hovered lap card's, else the loaded one's (none on the proving grid)
@@ -661,6 +743,27 @@ function lapOutline(lap: LapOption): string {
         <path class="bd-lap-line" d="${d}" vector-effect="non-scaling-stroke"/>
         <path class="bd-lap-start" d="${tick}" vector-effect="non-scaling-stroke"/>
     </svg>`
+}
+
+/**
+ * A song's shape: a column of cells (4 px on a 6 px pitch) per entry, lit from the foot. The
+ * unlit cells show faint, so OFF is an empty grid.
+ */
+function shapeSvg(columns: number[]): string {
+    const width = columns.length * 6 - 2
+    const paths = columns
+        .map((lit, i) => {
+            const x = 2 + i * 6
+            return `<path class="bd-shape-off" d="M${x} 46V0"/>${lit > 0 ? `<path class="bd-shape-on" d="M${x} 46V${48 - lit * 6}"/>` : ''}`
+        })
+        .join('')
+    return `<svg width="${width}" height="46" viewBox="0 0 ${width} 46" aria-hidden="true">${paths}</svg>`
+}
+
+/** A length as m:ss. */
+function clock(seconds: number): string {
+    const whole = Math.round(seconds)
+    return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }
 
 /** A tier's lines on this screen, as a video size: 720P, 1080P, 2400P. */

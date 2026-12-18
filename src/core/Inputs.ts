@@ -87,7 +87,7 @@ const bindings: Record<ActionName, Binding> = {
     dropBomb: { keys: ['KeyQ', 'KeyL'], buttons: [4] },
     mute: { keys: ['KeyM'] },
     voices: { keys: ['KeyN'] },
-    // The soundtrack (audio/Music.ts) off and on
+    // The radio (audio/Music.ts): the next station
     music: { keys: ['KeyY'] },
     // The time of day (DayCycle): system → clock → day → dusk → night → dawn
     time: { keys: ['KeyH'] },
