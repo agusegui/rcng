@@ -47,10 +47,13 @@ export class Sfx {
     /** The voices on (N): off leaves the engines and the fight's sounds playing. */
     voices = localStorage.getItem(VOICES_KEY) !== 'off'
 
+    /** Paused: every sound holds where it is, the song too. */
+    private paused = false
+
     constructor() {
         const unlock = () => {
             this.start()
-            if (this.context?.state === 'suspended') void this.context.resume()
+            if (this.context?.state === 'suspended' && !this.paused) void this.context.resume()
         }
         window.addEventListener('keydown', unlock)
         window.addEventListener('pointerdown', unlock)
@@ -85,6 +88,12 @@ export class Sfx {
     /** The running context and its master, for the car voices (null until the first key or click). */
     get bus(): { context: AudioContext; master: GainNode } | null {
         return this.context && this.master ? { context: this.context, master: this.master } : null
+    }
+
+    pause(paused: boolean): void {
+        this.paused = paused
+        if (paused) void this.context?.suspend()
+        else void this.context?.resume()
     }
 
     toggleMute(): boolean {

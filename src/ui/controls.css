@@ -1,0 +1,274 @@
+/* The Controls screen (ControlsPanel): tabs, a well with the drawing between its rows, and the
+   paddock's buttons along the foot. It wears the car's pod (--sk-*) from whatever holds it: the
+   builder's board, or the pause menu. Lit means pressed, in that player's colour. */
+
+.ctl {
+    --bone: #e9e4d4;
+    box-sizing: border-box;
+    width: 560px;
+    max-width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border-radius: 16px;
+    background: var(--sk-housing);
+    box-shadow:
+        inset 0 1px 0 var(--sk-sheen),
+        var(--depth);
+    pointer-events: auto;
+}
+
+.ctl.is-hidden {
+    display: none;
+}
+
+.ctl-tabs {
+    align-self: center;
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 4px;
+    background: var(--sk-well);
+}
+
+.ctl .ctl-tab {
+    height: 20px;
+    margin: 0;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 2px;
+    background: none;
+    font: 900 10px / 12px var(--font-lcd);
+    text-transform: uppercase;
+    color: var(--sk-lamp);
+    opacity: 0.4;
+    cursor: pointer;
+}
+
+.ctl .ctl-tab.is-active {
+    opacity: 1;
+    background: color-mix(in srgb, var(--sk-lamp) 15%, transparent);
+}
+
+@media (hover: hover) {
+    .ctl .ctl-tab:not(.is-active):hover {
+        opacity: 0.7;
+    }
+}
+
+.ctl-well {
+    box-sizing: border-box;
+    height: 256px;
+    display: flex;
+    align-items: center;
+    padding: 12px;
+    border-radius: 6px;
+    background: var(--sk-well);
+    box-shadow: inset 0 -1px 0 var(--sk-lip);
+}
+
+.ctl-well.is-pad {
+    gap: 8px;
+    justify-content: space-between;
+}
+
+.ctl-well.is-keys {
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+/* ------------------------------------------------------------------ rows */
+
+.ctl-column {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.ctl-well.is-pad .ctl-column {
+    align-self: flex-start;
+    margin-top: 10px;
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+/* The left hand's rows face the drawing: caps on the inside */
+.ctl-well.is-pad .is-left .ctl-row {
+    flex-direction: row-reverse;
+}
+
+.ctl-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 20px;
+    border-radius: 4px;
+    white-space: nowrap;
+}
+
+.ctl-caps {
+    display: flex;
+    gap: 2px;
+}
+
+.ctl-label,
+.ctl-pair em,
+.ctl-foot-name {
+    font: 700 10px / 12px var(--font-label);
+    font-style: normal;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.ctl-label {
+    color: var(--bone);
+}
+
+.ctl-row.is-lit .ctl-label {
+    color: var(--lit);
+    filter: brightness(1.35);
+}
+
+.ctl-row.is-lit .cap {
+    background: var(--lit);
+    color: #ffffff;
+}
+
+/* Under the keyboard: two columns of two */
+.ctl-columns {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+}
+
+.ctl-well.is-keys .ctl-column {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 8px;
+}
+
+.ctl-player {
+    position: absolute;
+    top: -20px;
+    left: 0;
+    padding: 0 6px;
+    border-radius: 8px;
+    font: 800 10px / 16px var(--font-plate);
+    color: #ffffff;
+}
+
+/* ------------------------------------------------------------------ the drawing */
+
+.ctl-drawing {
+    flex: 0 0 264px;
+    width: 264px;
+    overflow: visible;
+}
+
+.ctl-drawing.is-board {
+    flex: 0 0 auto;
+    width: 330px;
+}
+
+.ctl-shell {
+    fill: color-mix(in srgb, var(--bone) 10%, var(--sk-well));
+    stroke: color-mix(in srgb, var(--bone) 35%, transparent);
+    stroke-width: 1;
+}
+
+.ctl-pad {
+    fill: color-mix(in srgb, var(--bone) 6%, var(--sk-well));
+    stroke: color-mix(in srgb, var(--bone) 22%, transparent);
+    stroke-width: 1;
+}
+
+.ctl-part {
+    --fill: color-mix(in srgb, var(--bone) 88%, var(--sk-well));
+    --ink: #1a1a1a;
+    fill: var(--fill);
+    stroke: none;
+}
+
+.ctl-part text {
+    fill: var(--ink);
+    font: 800 9px var(--font-plate);
+    text-anchor: middle;
+}
+
+/* The face buttons' symbols */
+.ctl-part :is(path, .ctl-ink) {
+    fill: none;
+    stroke: var(--ink);
+    stroke-width: 1.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.ctl-part.is-stick {
+    --fill: color-mix(in srgb, var(--bone) 24%, var(--sk-well));
+}
+
+/* Keys nothing uses recede; the rest stand up */
+.ctl-part.is-key {
+    --fill: color-mix(in srgb, var(--bone) 9%, var(--sk-well));
+    --ink: color-mix(in srgb, var(--bone) 30%, transparent);
+}
+
+.ctl-part.is-key.is-used {
+    --fill: color-mix(in srgb, var(--bone) 88%, var(--sk-well));
+    --ink: #1a1a1a;
+}
+
+.ctl-part.is-key.is-own {
+    --fill: var(--key);
+    --ink: #ffffff;
+}
+
+.ctl-part.is-key text {
+    font-size: 8px;
+}
+
+.ctl-part.is-pointed {
+    --fill: var(--sk-lamp);
+    --ink: #1a1a1a;
+}
+
+.ctl-part.is-lit {
+    --fill: var(--lit);
+    --ink: #ffffff;
+}
+
+.ctl-part.is-own.is-lit {
+    --fill: #ffffff;
+    --ink: #1a1a1a;
+}
+
+/* ------------------------------------------------------------------ foot: the paddock's buttons */
+
+.ctl-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: 16px;
+    padding: 0 4px;
+    white-space: nowrap;
+}
+
+.ctl-pair {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.ctl-pair em {
+    margin-left: 4px;
+    color: var(--sk-icon);
+}
+
+.ctl-foot-name {
+    color: var(--sk-label);
+}

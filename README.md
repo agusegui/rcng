@@ -84,39 +84,45 @@ pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 
 | | Keyboard | Pad: PlayStation (Xbox) |
 |---|---|---|
-| Drive / reverse | W S / ↑ ↓ | R2 / L2, analog (RT / LT); d-pad ↑ ↓ |
+| Gas / brake, then reverse | W S / ↑ ↓ | R2 / L2, analog (RT / LT) |
 | Rev on the grid (clutch in until the lights go green) | W | R2 (RT) |
-| Steer | A D / ← → | left stick, on a curve (`data/pad.ts`); d-pad ← → |
+| Steer | A D / ← → | left stick, on a curve (`data/pad.ts`) |
 | Turbo charge (3 a lap, refilled at the line) | Shift | ○ (B) |
-| Brake | B / Ctrl | □ (X) |
-| Slide (handbrake) | brake while steering | □ (X) while steering |
-| Drive mode: 2H ↔ 4L | X | R3 (click the right stick) |
-| Jump (all hydraulics) | Space; also flips the car back over | △ (Y) |
+| Brake; while steering, a slide (handbrake) | B / Ctrl | □ (X) |
+| Jump (all hydraulics); flips the car back over | Space | ✕ (A) |
+| Fire the gun (hold) | F or J | L1 (LB) |
+| Fire rockets (hold: tube after tube) | E or K | R1 (RB) |
+| Drop a bomb | Q or L | △ (Y) |
+| Drive mode: 2H ↔ 4L | X | d-pad ↑ |
+| Respawn (at the last checkpoint on a lap; in the tent, back on the deck) | R | d-pad ↓ |
+| Road camera: isometric (default) / chase | C (remembered) | R3 (click the right stick) |
+| Look round / zoom camera | drag (eases back) / wheel (kept) | right stick (eases back when let go) |
+| Pause: resume, controls, restart, paddock | P | Options (Menu) |
+| Start the lights | Enter, or throttle at the grid | R2 (RT) |
+| Restart from the grid | Enter | in the pause menu |
+| Paddock ↔ race | G; Enter or the Race button leaves the tent | in the pause menu; Options (Menu) leaves the tent |
+| In the paddock: previous / next part (on the LAP step: load the previous / next lap), previous / next category | ← → / ↑ ↓ (or A D / W S) | left stick or d-pad (repeats while held) |
+| In the paddock: go on (buy the part in focus, else the next step: lap, car, parts, race) | | ✕ (A) |
+| In the paddock: back | | ○ (B) |
+| In the paddock: previous / next step | | L1 / R1 (LB / RB) |
+| In the paddock: buy the part in focus; on a fitted part, sell it (press twice) | B (P2 on the arrows: ,) | □ (X) |
+| On the podium: the next cup lap / the paddock | Enter / G | ✕ (A) / ○ (B) |
+| Camera panel: set the road camera by orbiting it (remembered) | Esc | |
 | Single-corner hydraulics | 1 2 3 4 | |
 | Next / previous tyre | T or ] / [ | |
-| Fire the gun (hold) | F or J | ✕ (A) |
-| Fire rockets (hold: tube after tube) | E or K | R1 (RB) |
-| Drop a bomb | Q or L | L1 (LB) |
 | Mute | M | |
 | Voices off / on (remembered; with `?meme`, meme mode) | N | |
 | Radio: the next station (LOCAL → songs → ALL → OFF) | Y | |
 | Time of day: system → local hour → day → dusk → night → dawn (remembered) | H | |
 | Next car | V, or ‹ › in the paddock header | |
-| Respawn (at the last checkpoint on a lap; in the tent, back on the deck) | R | Create (View) |
-| Start the lights / restart from the grid | Enter (or throttle at the grid) | Options (Menu) |
-| Paddock ↔ race | G; Enter or the Race button leaves the tent | touchpad click (none on Xbox); ✕ (A) or Options leaves the tent |
-| In the paddock: fit the previous / next part (on the LAP step: load the previous / next lap), previous / next category | ← → / ↑ ↓ (or A D / W S) | left stick (repeats while held) or d-pad |
-| In the paddock: buy the part in focus; on a fitted part, sell it (press twice) | B (P2 on the arrows: ,) | □ (X) |
-| On the podium: the next cup lap / the paddock | Enter / G | Options (Menu) / touchpad click |
-| Road camera: isometric (default) / chase | C (remembered) | L3 (click the left stick) |
-| Look round / zoom camera | drag (eases back) / wheel (kept) | right stick (eases back when let go) |
-| Camera panel: set the road camera by orbiting it (remembered) | Esc | |
 
-**Pads.** Any pad the browser maps to the standard layout works: the DualSense, the DualShock 4, Xbox pads and most Bluetooth pads, in Chrome, Edge or Safari. Pair it with the Mac first; the browser shows it to the game at the first button press. Firefox leaves some pads unmapped, and the pod then says `PAD: TRY CHROME`. The pad touched last drives, and the key strip on the grid draws its buttons: the PlayStation's symbols on a Sony pad, Xbox letters on any other. Rumble (Chrome, Edge, Safari) follows the camera's shake (shots, rockets, blasts, rams), plus hits taken, landings and the 2H / 4L clunk. It only runs while the pad is driving. A pad press can't start the browser's audio, so a pad-only player sees `CLICK FOR SOUND` until they click once. Tuning (deadzone, steering curve, look speed, rumble) is in `src/data/pad.ts` and live under **Pad** in `?debug`.
+**The Controls screen** (CONTROLS in the paddock's dock, or in the pause menu) draws the pad or the keyboard with what every button does. It opens on what you're holding; ← → turn its pages (PlayStation, Xbox, keyboard, two on one keyboard). It's live: a pressed button lights up with its row, in that player's colour. What each pad button does is one table, `src/data/controls.ts`: the inputs, the key strip on the grid and this screen all read it. It has two layers, the road's and the menus', and a button held from one into the other does nothing until it's pressed again.
 
-**Split screen.** Two to four players share one screen, with no server. In the paddock, P (or the `+ P2` chip, bottom left) adds a driver on the keyboard's right half. P1 then drives from the left half. A pad joins with its Select button (Create on a PlayStation pad, View on an Xbox pad). Each guest's chip has ‹ › to pick a car no one else has and × to leave (a pad leaves with Select). Each chip shows the player's vault. The seats last the browser tab. The field is always four cars, so each player takes a rival's place on the grid. Each player has their own view, pod, key strip, camera (iso or chase), lap, sectors and respawn. The race ends once every player has the flag, or 30 s after the first one does. Enter, G, M, N, H, V and T stay with P1; a guest's pad can also start, restart and go back to the paddock.
+**Pads.** Any pad the browser maps to the standard layout works: the DualSense, the DualShock 4, Xbox pads and most Bluetooth pads, in Chrome, Edge or Safari. Pair it with the Mac first; the browser shows it to the game at the first button press. Firefox leaves some pads unmapped, and the pod then says `PAD: TRY CHROME`. The first pad touched is P1's and stays P1's (`src/core/Pads.ts`); alone on the road, another pad takes over once P1's has been still for 3 s. The key strip on the grid draws the pad's own buttons. If a pad drops out mid-race, the race pauses; the first button pressed on it again gives it back its seat. Rumble (Chrome, Edge, Safari) follows the camera's shake (shots, rockets, blasts, rams), plus hits taken, landings and the 2H / 4L clunk. It only runs while the pad is driving. A pad press can't start the browser's audio, so a pad-only player sees `CLICK FOR SOUND` until they click once. Tuning (deadzone, steering curve, look speed, rumble) is in `src/data/pad.ts` and live under **Pad** in `?debug`.
 
-**The bench.** The paddock's builder and the car on its deck belong to one player at a time. Whoever touches the builder's keys (← → ↑ ↓, the stick, or buy) takes the bench. That first press only hands it over: their car rolls onto the deck with their build, the builder wears their car's skin, and the vault well shows their tag, credits and buy key. After that their keys work the builder exactly as P1's do: they pick their car on the car step and fit, try, buy and sell parts. Their chip reads AT THE BENCH. The bench goes back to P1 before every race, and to P1 when the player at it leaves.
+**Split screen.** Two to four players share one screen, with no server, and no keyboard needed: in the paddock, press ✕ (A) on another pad and it joins, with a buzz in the hands that joined. ○ (B) or Create (View) leaves. With one pad and a keyboard, Create (View) on the pad gives it a seat of its own and leaves P1 on the keys. P (or the `+ P2` chip, bottom left) adds a driver on the keyboard's right half instead, and P1 then drives from the left half. Each guest's chip has ‹ › to pick a car no one else has and × to leave, and shows their vault and their pad. The seats last the browser tab. The field is always four cars, so each player takes a rival's place on the grid. Each player has their own view, pod, key strip, camera (iso or chase), lap, sectors and respawn. The race ends once every player has the flag, or 30 s after the first one does. Enter, G, M, N, H, V and T stay with P1; any player's pad can pause, restart, start the race and go back to the paddock.
+
+**The bench.** The paddock's builder and the car on its deck belong to one player at a time. Whoever touches the builder's keys (← → ↑ ↓, the stick, or buy) takes the bench. That first press only hands it over: their car rolls onto the deck with their build, the builder wears their car's skin, and the vault well shows their tag, credits and buy key. After that their keys work the builder exactly as P1's do: they pick their car on the car step and fit, try, buy and sell parts. Their chip is lit. ○ (B) hands the bench back to P1. It also goes back before every race, and when the player at it leaves.
 
 | Split keyboard | P1, left half | P2, right half |
 |---|---|---|

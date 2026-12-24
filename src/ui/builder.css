@@ -218,6 +218,21 @@
     }
 }
 
+/* CONTROLS open: the drawing under the steps, no cards, and nothing to judge on the sheet */
+.bd.is-controls .bd-mid {
+    justify-content: flex-start;
+    gap: 24px;
+}
+
+.bd.is-controls .bd-cards,
+.bd.is-controls .bd-sheet > :not(.bd-vault) {
+    display: none !important;
+}
+
+.bd.is-controls .bd-sheet:not(:has(.bd-vault)) {
+    visibility: hidden;
+}
+
 /* ------------------------------------------------------------------ cards: what you have */
 
 .bd-cards {

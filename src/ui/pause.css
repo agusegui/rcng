@@ -1,0 +1,75 @@
+/* The pause menu (PauseMenu): one housing over the held race, its items in a well; the Controls
+   screen takes its place while it's open. Lit means the item you're on. */
+
+.pause {
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+    display: grid;
+    place-items: center;
+    background: rgb(0 0 0 / 0.45);
+}
+
+.pause.is-hidden {
+    display: none;
+}
+
+.pause > * {
+    zoom: var(--zoom, 1);
+}
+
+.pause-housing {
+    box-sizing: border-box;
+    width: 208px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border-radius: 16px;
+    background: var(--sk-housing);
+    box-shadow:
+        inset 0 1px 0 var(--sk-sheen),
+        var(--depth);
+}
+
+.pause.is-controls .pause-housing {
+    display: none;
+}
+
+.pause-title {
+    padding: 0 2px;
+    font: 700 10px / 12px var(--font-label);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--sk-label);
+}
+
+.pause-well {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px;
+    border-radius: 6px;
+    background: var(--sk-well);
+    box-shadow: inset 0 -1px 0 var(--sk-lip);
+}
+
+.pause-item {
+    height: 32px;
+    margin: 0;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    text-align: left;
+    font: 900 16px / 20px var(--font-lcd);
+    text-transform: uppercase;
+    color: var(--sk-lamp);
+    opacity: 0.5;
+    cursor: pointer;
+}
+
+.pause-item.is-active {
+    opacity: 1;
+    background: color-mix(in srgb, var(--sk-lamp) 15%, transparent);
+}

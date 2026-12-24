@@ -7,13 +7,14 @@
 //
 // A stepper over the scene says where you are in the flow (lap → car → parts → race); the go
 // key sits under the sheet, and the dock under the rail holds how the game runs (QUALITY: its
-// cards are the tiers, its sheet the frame rate now and what a tier changes). The lap step's cards are the laps: picking one loads that world
+// cards are the tiers, its sheet the frame rate now and what a tier changes; CONTROLS: the pad or the
+// keyboard drawn over the scene, ControlsPanel). The lap step's cards are the laps: picking one loads that world
 // (main.ts reloads the page into its paddock), and hovering one judges the build against it. Hovering a card tries it on (the sheet previews it); clicking, or
 // ← →, fits it. Nothing else is printed: no key hints, no captions.
 //
 // The shop (the cup's money, src/data/economy.ts): with `shop`, a part you don't own only tries on.
-// ← → (or a click) stops on it and its readout offers it (B BUY, or NEED what's short); B (□) or a
-// second click pays and fits it. B on a fitted part arms a sale (SELL +half?), B again sells it and
+// ← → (or a click) stops on it and its readout offers it (B BUY, or NEED what's short); B (✕ on a pad) or a
+// second click pays and fits it. B (□) on a fitted part arms a sale (SELL +half?), B again sells it and
 // the slot goes back to stock. The vault's credits sit at the top of the sheet. Without `shop`
 // (?free) every part is open, as before the cup.
 
@@ -29,12 +30,15 @@ import type { VehicleId, VehicleSpec } from '../data/vehicles'
 import { modeOrder, pixelRatio, tierPixels, tiers, type QualityMode, type QualityTier } from '../render/quality'
 import type { LapPreview } from '../world/maps/laps'
 import type { LapPick, StationCard } from '../audio/Music'
+import type { Device } from '../core/Inputs'
+import { ControlsPanel, type ControlsOptions } from './ControlsPanel'
 import { formatTime } from './hud/messages'
+import { boardScale } from './kit/board'
 import { skinVars } from './kit/skins'
 import './kit/tokens.css'
 import './builder.css'
 
-export type Category = 'lap' | 'car' | 'paint' | 'tire' | 'block' | 'cams' | 'intake' | 'turbo' | 'shocks' | 'gun' | 'rockets' | 'bombs' | 'armor' | 'quality' | 'radio'
+export type Category = 'lap' | 'car' | 'paint' | 'tire' | 'block' | 'cams' | 'intake' | 'turbo' | 'shocks' | 'gun' | 'rockets' | 'bombs' | 'armor' | 'quality' | 'radio' | 'controls'
 
 /** In ↑ ↓ order. The lap and the car are steps, so they have no rail row; the parts sit in the rail's four groups, the settings in the dock. */
 const categories: { id: Category; label: string; group?: 'body' | 'engine' | 'chassis' | 'arsenal' }[] = [
@@ -53,16 +57,15 @@ const categories: { id: Category; label: string; group?: 'body' | 'engine' | 'ch
     { id: 'armor', label: 'Armor', group: 'arsenal' },
     { id: 'quality', label: 'Quality' },
     { id: 'radio', label: 'Radio' },
+    { id: 'controls', label: 'Controls' },
 ]
 
 /** The settings: rows in the dock, not the rail. */
-const settings: Category[] = ['quality', 'radio']
+type Setting = 'quality' | 'radio' | 'controls'
+const settings: Category[] = ['quality', 'radio', 'controls'] satisfies Setting[]
 
 /** The engine categories are the hood ones: they open the bay. */
 export const engineCategories: Category[] = ['block', 'cams', 'intake', 'turbo']
-
-/** The board is drawn on a 960 × 540 screen: bigger windows scale it in quarter steps. */
-const BOARD = { width: 960, height: 540 }
 
 interface Change {
     lap?: string
@@ -125,6 +128,13 @@ export interface BuilderOptions {
     quality?: QualityOptions
     /** The RADIO dock row (none: no row). */
     radio?: RadioOptions
+    /** The CONTROLS dock row (none: no row). */
+    controls?: ControlsOptions & {
+        /** What the player at the bench is holding. */
+        device: () => Device
+        /** Two players on the keyboard. */
+        split: () => boolean
+    }
     /** The cup's shop (none: ?free, every part open). */
     shop?: ShopOptions
     /** Split screen: who's at the bench (their tag and colour), or null alone. */
@@ -143,8 +153,8 @@ export interface ShopOptions {
     buy: (slot: Slot, id: string, change: Partial<Build>) => boolean
     /** Sell the fitted part back for half; its slot goes back to stock. */
     sell: (slot: Slot, id: string) => void
-    /** The buy key's glyph for whoever is at the bench (B, □, X, or , on the arrows' half). */
-    key?: () => string
+    /** The glyphs that buy and sell, for whoever is at the bench: B, or ✕ and □ on a pad. */
+    keys?: () => { buy: string; sell: string }
 }
 
 /** The categories whose cards are parts for sale: each one is its slot. */
@@ -199,6 +209,7 @@ export class Builder {
     private readonly fitNote: HTMLElement
     private readonly songWell: HTMLElement
     private readonly docks = new Map<Category, HTMLElement>()
+    private readonly controls: ControlsPanel | null = null
     private category: Category = 'tire'
     /** The part category the PARTS step goes back to. */
     private partCategory: Category = 'tire'
@@ -225,7 +236,7 @@ export class Builder {
             `<div class="bd">
                 <div class="bd-left">
                     <nav class="bd-rail bd-housing"></nav>
-                    ${options.quality || options.radio ? '<nav class="bd-dock bd-housing"></nav>' : ''}
+                    ${options.quality || options.radio || options.controls ? '<nav class="bd-dock bd-housing"></nav>' : ''}
                 </div>
                 <div class="bd-mid">
                     <nav class="bd-steps">
@@ -273,6 +284,8 @@ export class Builder {
             parts: root.querySelector<HTMLElement>('[data-step="parts"]')!,
         }
 
+        if (options.controls) this.controls = new ControlsPanel(this.cardRow.parentElement!, options.controls)
+
         this.steps.lap?.addEventListener('click', () => this.setCategory('lap'))
         this.steps.car!.addEventListener('click', () => this.setCategory('car'))
         this.steps.parts!.addEventListener('click', () => this.setCategory(this.partCategory))
@@ -299,7 +312,7 @@ export class Builder {
         }
 
         const dock = root.querySelector('.bd-dock')
-        for (const id of dock ? settings.filter((id) => options[id as 'quality' | 'radio']) : []) {
+        for (const id of dock ? settings.filter((id) => options[id as Setting]) : []) {
             const row = document.createElement('button')
             row.type = 'button'
             row.className = 'bd-row bd-setting'
@@ -343,6 +356,7 @@ export class Builder {
 
     setVisible(visible: boolean): void {
         this.root.classList.toggle('is-hidden', !visible)
+        this.showControls(visible)
         if (!visible) this.setPreview(null)
         else if (this.car && this.options.shop) {
             // Back from a race: the vault and the prices it can pay have moved
@@ -370,8 +384,7 @@ export class Builder {
 
     /** Lay the board out at the window's scale: 1×, 1.25×, 1.5× … up to 2×. */
     private fitToWindow(): void {
-        const fit = Math.min(window.innerWidth / BOARD.width, window.innerHeight / BOARD.height)
-        const scale = Math.max(1, Math.min(2, Math.floor(fit * 4) / 4))
+        const scale = boardScale()
         this.root.style.zoom = String(scale)
         this.root.style.width = `${window.innerWidth / scale}px`
         this.root.style.height = `${window.innerHeight / scale}px`
@@ -390,7 +403,53 @@ export class Builder {
         this.renderRail()
         this.rows.get(category)?.scrollIntoView({ block: 'nearest' }) // the rail scrolls on short screens
         this.renderCards()
+        this.showControls(true)
         this.options.onCategory?.(category)
+    }
+
+    /** CONTROLS open: the drawing takes the cards' place (over the scene) and the sheet's. */
+    private showControls(visible: boolean): void {
+        const controls = this.options.controls
+        if (!this.controls || !controls) return
+        const open = visible && this.category === 'controls'
+        this.root.classList.toggle('is-controls', open)
+        if (open && !this.controls.isOpen) this.controls.open(controls.device(), controls.split())
+        else if (!open) this.controls.close()
+    }
+
+    /** L1 / R1: the previous / next step of the flow (lap, car, parts). */
+    stepFlow(step: number): void {
+        const flow: Category[] = [...(this.options.laps?.length ? (['lap'] as const) : []), 'car', this.partCategory]
+        if (settings.includes(this.category)) return this.leaveSettings()
+        const at = flow.indexOf(this.category)
+        const next = flow[Math.max(0, Math.min(flow.length - 1, at + step))]
+        if (next !== this.category) this.setCategory(next)
+    }
+
+    /**
+     * ✕ / A: go on. It buys the card you've stopped on (or sells, if that's the question), else it's
+     * the next step: lap, car, parts, and off to the race. From a setting, back to the parts.
+     */
+    confirm(): void {
+        if (this.focus !== null || this.selling) return this.trade()
+        if (settings.includes(this.category)) return this.leaveSettings()
+        if (this.category === 'lap' || this.category === 'car') return this.stepFlow(1)
+        this.options.onGo()
+    }
+
+    /** From a setting, back to the parts. */
+    leaveSettings(): void {
+        this.setCategory(this.partCategory)
+    }
+
+    /** ○ / B: let go of the card you've stopped on, or of an armed sale. False when there was nothing to let go of. */
+    cancel(): boolean {
+        if (this.focus === null && !this.selling) return false
+        this.focus = null
+        this.selling = false
+        this.setPreview(null)
+        this.renderCards()
+        return true
     }
 
     /** ↑ ↓: previous / next category (the car sits above Paint). */
@@ -405,6 +464,7 @@ export class Builder {
         if (this.category === 'lap') return this.stepLap(step)
         if (this.category === 'car') return this.stepCar(step)
         if (this.category === 'quality') return this.stepQuality(step)
+        if (this.category === 'controls') return this.controls?.step(step)
         const from = this.focus ?? this.cards.findIndex((card) => card.fitted)
         const index = (from + step + this.cards.length) % this.cards.length
         const next = this.cards[index]
@@ -439,7 +499,7 @@ export class Builder {
     }
 
     /**
-     * B (□): buy the card the keys stopped on, if the vault reaches; on the fitted part, arm a sale,
+     * B (✕ buys and □ sells on a pad): buy the card the keys stopped on, if the vault reaches; on the fitted part, arm a sale,
      * then sell. Nothing without a shop, or on a stock part.
      */
     trade(): void {
@@ -518,6 +578,14 @@ export class Builder {
         this.renderSheet()
     }
 
+    /** Someone picked up another device: the dock's word and the shop's buttons. */
+    refreshDevice(): void {
+        if (!this.car) return
+        this.renderRail()
+        this.renderCards()
+        this.renderSheet()
+    }
+
     /** After a station change (a card, or Y): the dock, the cards, the sheet. */
     refreshRadio(): void {
         if (!this.car) return
@@ -544,6 +612,8 @@ export class Builder {
         if (quality && value) value.textContent = quality.mode() === 'auto' ? 'Auto' : tiers[quality.mode() as keyof typeof tiers].name
         const radio = this.docks.get('radio')?.querySelector('b')
         if (radio && this.options.radio) radio.textContent = this.options.radio.short()
+        const controls = this.docks.get('controls')?.querySelector('b')
+        if (controls && this.options.controls) controls.textContent = this.options.controls.device() === 'keys' ? 'Keys' : 'Pad'
         this.rows.get('cams')!.textContent = families[this.car.id].camLabel
     }
 
@@ -603,14 +673,14 @@ export class Builder {
         if (card.note !== undefined) right = `<span class="${card.fitted ? 'is-lit' : ''}">${card.note}</span>`
         else if (card.fitted && this.selling && part) {
             readout = ' is-sell'
-            right = `<span>B sell +${number(sellPrice(this.car.id, part.slot, part.id))}?</span>`
+            right = `<span>${shop?.keys?.().sell ?? 'B'} sell +${number(sellPrice(this.car.id, part.slot, part.id))}?</span>`
         } else if (card.fitted) right = '<span class="is-lit">Fitted</span>'
         else if (shop && part && card.price && !shop.owns(this.car.id, part.slot, part.id)) {
             const short = card.price - shop.credits()
             if (focused && short > 0) right = `<span class="is-alert">Need ${number(short)}</span>`
             else if (focused) {
                 readout = ' is-buy'
-                right = `<span>B buy ${number(card.price)}</span>`
+                right = `<span>${shop.keys?.().buy ?? 'B'} buy ${number(card.price)}</span>`
             } else right = `<span class="${short > 0 ? 'is-short' : ''}">${credits(card.price)}</span>`
         } else if (shop && part && card.price) right = '<span>Owned</span>'
         else right = card.price !== null ? `<span>${credits(card.price)}</span>` : ''
@@ -693,6 +763,8 @@ export class Builder {
                 return this.qualityCards()
             case 'radio':
                 return this.radioCards()
+            case 'controls':
+                return []
         }
     }
 
@@ -823,8 +895,8 @@ export class Builder {
                 if (seat) this.vaultSeat.style.background = seat.color
             }
             if (this.vaultKeys) {
-                const key = shop.key?.() ?? 'B'
-                this.vaultKeys.textContent = `${key} buy · ${key} ${key} sell`
+                const { buy, sell } = shop.keys?.() ?? { buy: 'B', sell: 'B' }
+                this.vaultKeys.textContent = `${buy} buy · ${sell} ${sell} sell`
             }
         }
         const preview = this.preview
@@ -836,6 +908,7 @@ export class Builder {
         this.fitNote.textContent = settingsOpen ? 'fps' : 'vs stock'
         if (this.category === 'quality' && this.options.quality) return this.renderQualitySheet(preview?.quality)
         if (radioOpen) return this.renderRadioSheet(preview?.radio)
+        if (this.category === 'controls') return // the drawing says it all: only the vault stays
         const target: Build = preview?.build ? { ...this.build, ...preview.build } : this.build
 
         // The lap it's judged on: a hovered lap card's, else the loaded one's (none on the proving grid)

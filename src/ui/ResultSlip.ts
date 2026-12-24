@@ -7,9 +7,11 @@
 //   receipt   your vault: each prize, then the credits it was and is (they count up); with more
 //             than one player at the screen, every player's vault instead, one line each
 //
-// Two keys over the scene: G the paddock, ↵ on (the cup's next lap, or the next cup). The cup's
+// Two keys over the scene: G (○) the paddock, ↵ (✕) on (the cup's next lap, or the next cup). The cup's
 // final after the Moon is the same slip with the cup's table in the ladder.
 
+import type { Device } from '../core/Inputs'
+import { capHtml } from './kit/caps'
 import './result.css'
 
 const BOARD = { width: 960, height: 540 }
@@ -66,6 +68,8 @@ export interface SlipData {
     corner: { label: string; value: string }
     /** The ↵ key's label: where it goes. */
     next: string
+    /** The two keys' caps, as whoever drives P1's car has them (G and ↵, ○ and ✕). */
+    keys: { device: Device; garage: string; next: string }
     /** The player's car's pod skin (its lamp lights the ↵ key). */
     skin?: Record<string, string>
 }
@@ -181,8 +185,8 @@ export class ResultSlip {
             : `<div class="rs-receipt is-note"><span>${escape(data.note ?? '')}</span></div>`
         return `<div class="rs-scene">
                 <div class="rs-keys">
-                    <button type="button" class="rs-key is-garage" data-key="garage"><i>G</i><span>Garage</span></button>
-                    <button type="button" class="rs-key is-next" data-key="next"><span>${escape(data.next)}</span><i>↵</i></button>
+                    <button type="button" class="rs-key is-garage" data-key="garage">${capHtml(data.keys.garage, data.keys.device)}<span>Garage</span></button>
+                    <button type="button" class="rs-key is-next" data-key="next"><span>${escape(data.next)}</span>${capHtml(data.keys.next, data.keys.device)}</button>
                 </div>
             </div>
             <div class="rs-checker"></div>

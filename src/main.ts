@@ -7,12 +7,14 @@ import { ArmsVisual } from './combat/ArmsVisual'
 import { Combat } from './combat/Combat'
 import { Combatant } from './combat/Combatant'
 import { pickRivals, Rivals, type Rival } from './combat/Rivals'
-import { Inputs, type InputSource } from './core/Inputs'
+import { Inputs, padName, padStyle, setPadLayer, type ActionName, type Device, type InputSource, type NavDirection } from './core/Inputs'
 import { damp } from './core/maths'
+import { Pads } from './core/Pads'
 import { Rumble } from './core/Rumble'
 import { Phase, Ticker } from './core/Ticker'
 import { buildLoadout, buildPaint, loadBuild, saveBuild, type Build, type Terrain, type TrackMix } from './data/build'
 import { armors } from './data/arsenal'
+import { padCap } from './data/controls'
 import { paintCells } from './data/paint'
 import { engineTune, families, stockEngine } from './data/engines'
 import { shocks, turboCharges, turbos } from './data/parts'
@@ -57,6 +59,7 @@ import { AutoQuality, pickQuality, quality } from './render/quality'
 import { Stage, type StageView } from './render/Stage'
 import { Builder, engineCategories, type Category, type LapOption } from './ui/Builder'
 import { CameraPanel } from './ui/CameraPanel'
+import { PauseMenu } from './ui/PauseMenu'
 import { Curtain } from './ui/Curtain'
 import { createDebugPanel } from './ui/Debug'
 import { Hud, type Seat as HudSeat } from './ui/hud/Hud'
@@ -117,7 +120,11 @@ const SEATS_KEY = 'rcng.seats'
 interface GuestSave {
     car: VehicleId
     source: InputSource
+    /** Its pad's name: after a reload the browser hides every pad until it's pressed. */
+    pad?: string | null
 }
+/** P1's pad, kept with them. */
+const PAD_KEY = 'rcng.pad'
 
 function initialMap(): string {
     let asked = params.get('map')
@@ -231,9 +238,9 @@ async function start() {
     const raceCalls = race ? new RaceCalls(race) : null
 
     // ------------------------------------------------------------------ seats
-    // Who's at the screen. P1 (seats[0]) drives the garage's car, with the keyboard and every pad no
-    // one else holds. Split screen: up to three more join in the paddock, each with a pad of their
-    // own, or on the keyboard's right half (P). A guest picks a car and races its saved build: the
+    // Who's at the screen. P1 (seats[0]) drives the garage's car, with the keyboard and the first pad
+    // touched. Split screen: up to three more join in the paddock, each with a pad of their own (✕ /
+    // A on it: no keyboard needed), or on the keyboard's right half (P). A guest picks a car and races its saved build: the
     // car is built at the green flag's grid and taken away back in the paddock. Each seat has its own
     // camera and view, controls, rumble, run round the lap, and place on the grid.
     const rumble = new Rumble(inputs)
@@ -300,15 +307,21 @@ async function start() {
     let bench: Seat = p1
     const benchIndex = () => Math.max(0, seats.indexOf(bench))
     const benchVault = () => vaultOf(career, seatRacer(benchIndex()))
-    /** The glyph of a seat's buy key: B (P1's half), , (the arrows' half), □ or X on a pad. */
-    const buyKey = (seat: Seat) =>
-        seat.inputs.device === 'playstation' ? '□' : seat.inputs.device === 'xbox' ? 'X' : seat.inputs.source.keys === 'right' ? ',' : 'B'
+    /** The glyphs of a seat's buy and sell keys: B (P1's half), , (the arrows' half), ✕ and □ (A and X) on a pad. */
+    const shopKeys = (seat: Seat) => {
+        const { device, source } = seat.inputs
+        if (device !== 'keys') return { buy: padCap(device, 'menu', 'accept'), sell: padCap(device, 'menu', 'buy') }
+        const key = source.keys === 'right' ? ',' : 'B'
+        return { buy: key, sell: key }
+    }
     const seatOf = (c: Combatant | null) => seats.find((seat) => seat.combatant === c)
     /** What a seat's key strip shows: its pad's buttons, or its half of the keyboard. */
     const stripOf = (seat: Seat): StripKind => {
         if (seat.inputs.device !== 'keys') return seat.inputs.device
         return seat.inputs.source.keys === 'left' ? 'keys-left' : seat.inputs.source.keys === 'right' ? 'keys-right' : 'keys'
     }
+    /** Who holds a pad: their place among the seats, or −1. */
+    const playerOf = (padIndex: number) => seats.findIndex((seat) => seat.inputs.padIndex === padIndex)
     const hudSeat = (seat: Seat): HudSeat => ({ combatant: seat.combatant, camera: seat.camera.camera, device: () => seat.inputs.device, strip: () => stripOf(seat), run: seat.run })
     // The fight is felt and heard from the players' views (P1's alone until someone joins)
     combat.views = [{ combatant: me, camera }]
@@ -350,10 +363,13 @@ async function start() {
         const silent = !combat.sfx.muted && combat.sfx.bus?.context.state !== 'running'
         hud.notice(silent ? 'CLICK FOR SOUND' : 'CONTROLLER ON', silent ? 4 : 2.4)
     })
-    // A player's pad unplugged keeps its seat: the same pad plugged back in drives it again
+    // A player's pad unplugged keeps its seat: pressed again, it's theirs again (core/Pads)
     window.addEventListener('gamepaddisconnected', ({ gamepad }) => {
-        const owner = seats.findIndex((seat) => seat.inputs.source.pad === gamepad.index)
-        if (gamepad.mapping === 'standard') hud.notice(owner > 0 ? `P${owner + 1} CONTROLLER OFF` : 'CONTROLLER OFF')
+        const owner = seats.findIndex((seat) => seat.inputs.padIndex === gamepad.index)
+        if (gamepad.mapping !== 'standard') return
+        hud.notice(owner > 0 ? `P${owner + 1} CONTROLLER OFF` : 'CONTROLLER OFF')
+        // Out of battery mid-race: the race waits for them
+        if (owner >= 0 && seats[owner].inputs.device !== 'keys') pause(seats[owner], seats.length > 1 ? `P${owner + 1} controller off` : 'Controller off')
     })
     /**
      * Turbo charges: a whoosh when one lights, the HUD's lamps flash red on an empty tank; where
@@ -436,7 +452,7 @@ async function start() {
                   credits: () => benchVault().cr,
                   caption: () => `Cup ${career.cup.number} · round ${career.cup.round + 1} of ${cupLaps.length}`,
                   owns: (car, slot, id) => owns(benchVault(), car, slot, id),
-                  key: () => buyKey(bench),
+                  keys: () => shopKeys(bench),
                   buy: (slot, id, change) => {
                       if (!buy(benchVault(), carId, slot, id)) return false
                       setBuild(change) // fits it, and keeps the vault
@@ -478,6 +494,11 @@ async function start() {
                 builder.refreshRadio()
             },
         },
+        controls: {
+            playerOf,
+            device: () => bench.inputs.device,
+            split: () => seats.some((seat) => seat.inputs.source.keys === 'right'),
+        },
         quality: {
             mode: () => quality.mode,
             tier: () => quality.tier,
@@ -489,6 +510,47 @@ async function start() {
             },
         },
     })
+
+    /** Whose pad is whose, and the pads no one holds. */
+    const pads = new Pads({
+        join: (pad) => joinWith(pad),
+        // On the road there's no seat to give: say where there is one
+        spare: () => seats.length < MAX_SEATS && !ceremony && hud.notice('JOIN IN PADDOCK'),
+    })
+    /** A pad no one holds presses ✕ / A (or Options, Create) in the paddock: a player of its own. */
+    function joinWith(pad: Gamepad) {
+        const seat = addSeat({ keys: 'none', pad: pad.index }, undefined, pad.id)
+        if (!seat) return
+        seat.inputs.takePad(pad)
+        seat.rumble.add(0.6) // felt in the right hands
+        saveSeats()
+    }
+    // ------------------------------------------------------------------ pause
+
+    /** Options / Menu on any pad, P on the keys, or a player's pad dropping out: the race holds. */
+    const pauseMenu = new PauseMenu(document.body, {
+        playerOf,
+        pick: (item) => {
+            resume()
+            if (item === 'paddock') enterGarage()
+            if (item === 'restart') race ? restart() : seats.forEach(respawnSeat)
+        },
+    })
+    function pause(seat: Seat, title = seats.length > 1 ? `P${seats.indexOf(seat) + 1} paused` : 'Paused') {
+        if (mode !== 'drive' || ceremony || ticker.paused) return
+        setCameraPanel(false)
+        ticker.paused = true
+        combat.sfx.pause(true)
+        for (const { rumble } of seats) rumble.stop()
+        pauseMenu.open(title, p1.pick, seat.inputs.device, seats.some(({ inputs }) => inputs.source.keys === 'right'))
+    }
+    function resume() {
+        ticker.paused = false
+        combat.sfx.pause(false)
+        autoQuality.settle()
+        pauseMenu.close()
+    }
+    // ------------------------------------------------------------------ the paddock's seats
 
     /** Split screen's seats on the paddock floor: who's at the screen, a guest's car, + a player. */
     const seatsPanel = new SeatsPanel(app, {
@@ -882,6 +944,7 @@ async function start() {
             vaults,
             note,
             corner,
+            keys: p1.inputs.device === 'keys' ? { device: 'keys', garage: 'G', next: '↵' } : { device: p1.inputs.device, garage: padCap(p1.inputs.device, 'menu', 'back'), next: padCap(p1.inputs.device, 'menu', 'accept') },
             next: final ? `Cup ${career.cup.number}` : (lapKeys[next] ?? next),
             skin: skinVars(p1.pick),
         }
@@ -1073,7 +1136,7 @@ async function start() {
         const far = Math.max(...seats.map((seat) => cameraViews[seat.view].distance))
         stage.setViewDistance(Math.max(0, far - TUNED_DISTANCE))
     }
-    /** C, a pad's stick click: this seat's camera, iso ↔ chase. P1's pick is remembered. */
+    /** C, a click of the pad's right stick: this seat's camera, iso ↔ chase. P1's pick is remembered. */
     function toggleView(seat: Seat) {
         seat.view = seat.view === 'iso' ? 'chase' : 'iso'
         if (seat === p1) {
@@ -1165,10 +1228,11 @@ async function start() {
      * A player joins in the paddock: with a pad of their own (`pad`), or on the keyboard's right half
      * (P1 moves to the left half). Their car is the next one in the line-up no one has picked.
      */
-    function addSeat(source: InputSource, car?: VehicleId): Seat | null {
+    function addSeat(source: InputSource, car?: VehicleId, pad: string | null = null): Seat | null {
         if (seats.length >= MAX_SEATS) return null
         const seatInputs = new Inputs(source)
         const view = new THREE.PerspectiveCamera(40, 1, 0.1, world ? 1400 : 400)
+        if (source.keys === 'none') seatInputs.padId = pad
         const index = seats.length
         const combatant = new Combatant(`P${index + 1}`, car ?? nextCar(seats[seats.length - 1].car, 1, null), true, playerColors[index])
         const seat: Seat = {
@@ -1209,7 +1273,7 @@ async function start() {
         return seat
     }
 
-    /** A player leaves (from the paddock): their pad goes back to P1, the keyboard is whole again. */
+    /** A player leaves (from the paddock): their pad is spare again, the keyboard whole. */
     function removeSeat(seat: Seat) {
         if (seat === p1) return
         if (!FREE) {
@@ -1220,8 +1284,7 @@ async function start() {
         unrig(seat)
         seat.off.forEach((off) => off())
         seat.rumble.stop()
-        seat.inputs.release()
-        p1.inputs.settle() // the pad comes back to P1 with its leave button still down
+        seat.inputs.setSource({ keys: 'none', pad: null })
         if (seat.run) race?.removeRun(seat.run)
         standings?.forget(seat.combatant.id)
         seats.splice(seats.indexOf(seat), 1)
@@ -1255,9 +1318,12 @@ async function start() {
                 car: seat.car,
                 source: seat.inputs.source,
                 device: seat.inputs.device,
+                pad: seat.inputs.pad ? padName(seat.inputs.pad, seat.inputs.device) : null,
+                lost: seat.inputs.padLost,
                 bench: seats.length > 1 && seat === bench,
                 credits: FREE ? null : vaultOf(career, seatRacer(i)).cr,
             })),
+            pads.spare.length ? padStyle(pads.spare[0]) : null,
         )
 
     /** A guest's pick changes (its pad's ← →, the panel's arrows): a car no one else has. */
@@ -1321,9 +1387,12 @@ async function start() {
     /** Guests are kept for this tab across a lap switch's reload. */
     function saveSeats() {
         try {
-            const guests: GuestSave[] = seats.filter((seat) => seat !== p1).map((seat) => ({ car: seat.pick, source: seat.inputs.source }))
+            const guests: GuestSave[] = seats.filter((seat) => seat !== p1).map((seat) => ({ car: seat.pick, source: seat.inputs.source, pad: seat.inputs.padId }))
             if (guests.length) sessionStorage.setItem(SEATS_KEY, JSON.stringify(guests))
             else sessionStorage.removeItem(SEATS_KEY)
+            const { padIndex, padId } = p1.inputs
+            if (padIndex !== null) sessionStorage.setItem(PAD_KEY, JSON.stringify([padIndex, padId]))
+            else sessionStorage.removeItem(PAD_KEY)
         } catch {
             // no storage: a reload starts alone
         }
@@ -1332,6 +1401,8 @@ async function start() {
         let guests: GuestSave[] = []
         try {
             guests = JSON.parse(sessionStorage.getItem(SEATS_KEY) ?? '[]') as GuestSave[]
+            const [index, id] = JSON.parse(sessionStorage.getItem(PAD_KEY) ?? '[]') as [number?, (string | null)?]
+            if (typeof index === 'number') [p1.inputs.padIndex, p1.inputs.padId] = [index, id ?? null]
         } catch {
             guests = []
         }
@@ -1344,7 +1415,7 @@ async function start() {
         for (const guest of guests) {
             if (!guest || !(guest.car in vehicles) || !guest.source) continue
             const taken = seats.some((seat) => seat.car === guest.car)
-            addSeat(guest.source, taken ? undefined : guest.car)
+            addSeat(guest.source, taken ? undefined : guest.car, guest.pad)
         }
     }
 
@@ -1357,6 +1428,7 @@ async function start() {
         }
         endCeremony()
         mode = 'drive'
+        if (seats.length > 1) saveSeats() // the pads as they are now
         autoQuality.settle()
         camera.showroom = null
         camera.lookHeight = 0
@@ -1404,24 +1476,38 @@ async function start() {
         if (race?.state === 'grid' && seatsReady()) race.arm()
     }
 
+    // ------------------------------------------------------------------ buttons
+
     /**
-     * A free pad's Create / View in the paddock: that pad joins as a player of its own. (The button
-     * resets the car on the road, which means nothing in the paddock.)
+     * Create / View on P1's own pad: with one pad and a keyboard, the pad's player goes to a seat of
+     * their own and P1 stays on the keys.
      */
-    const padJoin = (): boolean => {
-        const pad = inputs.pad
-        if (mode !== 'garage' || !pad?.buttons[8]?.pressed) return false
-        addSeat({ keys: 'none', pad: pad.index })
-        hud.notice(`P${seats.length} JOINED`)
-        return true
+    const splitPad = () => {
+        const { pad } = p1.inputs
+        if (!pad || pads.spare.length || seats.length >= MAX_SEATS) return
+        p1.inputs.dropPad()
+        joinWith(pad)
+    }
+
+    /** Everyone's buttons while it's paused, keys and pads alike. */
+    const pauseAction = (seat: Seat, name: ActionName) => {
+        const steps: Partial<Record<ActionName, NavDirection>> = { forward: 'up', backward: 'down', left: 'left', right: 'right' }
+        const step = steps[name]
+        if (step) pauseMenu.step(step, seat.inputs.device)
+        else if (name === 'accept') pauseMenu.accept()
+        else if (name === 'restart') seat.inputs.device === 'keys' ? pauseMenu.accept() : resume() // ↵ picks; Options closes what it opened
+        else if (name === 'back' || name === 'settings') pauseMenu.back()
+        else if (name === 'players') resume()
     }
 
     inputs.events.on('action', (name, state) => {
         if (!state.active) return
-        // The result's up: ↵ / ✕ on, G the paddock; the car stays parked (sound keys still work)
+        if (ticker.paused) return pauseAction(p1, name)
+        // The result's up: ↵ / ✕ on, G / ○ the paddock; the car stays parked (sound keys still work)
         if (ceremony && !['mute', 'voices', 'music', 'time'].includes(name)) return seatAction(p1, name)
+        if (trying(name)) return
         // In the paddock P1's car keys are the bench's: the first press takes it back
-        const benchKeys = ['nextVehicle', 'nextTire', 'previousTire', 'buy', 'left', 'right', 'forward', 'backward']
+        const benchKeys: ActionName[] = ['nextVehicle', 'nextTire', 'previousTire', 'buy', 'left', 'right', 'forward', 'backward', 'accept', 'previousStep', 'nextStep']
         if (mode === 'garage' && benchKeys.includes(name) && (takeBench(p1) || benchBusy)) return
         if (name === 'nextVehicle') return void selectCar(nextCar(carId, 1, p1))
         if (name === 'nextTire' || name === 'previousTire') {
@@ -1430,7 +1516,7 @@ async function start() {
             const step = name === 'nextTire' ? 1 : -1
             return setBuild({ tire: mine[(mine.indexOf(build.tire) + step + mine.length) % mine.length] })
         }
-        if (name === 'respawn') return void (padJoin() || respawn())
+        if (name === 'respawn') return respawn()
         if (name === 'mute') return hud.notice(combat.sfx.toggleMute() ? 'SOUND OFF' : 'SOUND ON')
         if (name === 'voices') return hud.notice(combat.sfx.toggleVoices() ? 'VOICES ON' : 'VOICES OFF')
         if (name === 'music') {
@@ -1449,34 +1535,58 @@ async function start() {
                 else addSeat({ keys: 'right', pad: null })
                 return
             }
-            // The builder takes the arrows; Enter / G leave the tent; B buys (and sells)
-            if (name === 'buy') return builder.trade()
-            if (name === 'left') stepCard(-1)
-            if (name === 'right') stepCard(1)
-            if (name === 'forward') builder.stepCategory(-1)
-            if (name === 'backward') builder.stepCategory(1)
-            if (name === 'restart' || name === 'garage' || name === 'accept') enterDrive()
-            return
+            if (name === 'garage') return enterDrive()
+            if (name === 'seat') return splitPad()
+            // ○ / B: let go of what you've stopped on, else a step back
+            if (name === 'back') return void (bench === p1 && !benchBusy && (builder.cancel() || builder.stepFlow(-1)))
+            return benchAction(name)
         }
+        if (name === 'players') return pause(p1)
         seatAction(p1, name)
     })
 
-    // The pad's left stick steps the paddock's menus as the arrows do (it repeats while held)
-    inputs.events.on('nav', (direction) => {
-        if (mode !== 'garage' || takeBench(p1) || benchBusy) return
+    /**
+     * The paddock's Controls screen is for trying the buttons: they light up and do nothing else, but
+     * for ○ / B, which leaves it (and Options and ↵, which go racing). True when the press was that.
+     */
+    function trying(name: ActionName): boolean {
+        if (mode !== 'garage' || builder.currentCategory !== 'controls') return false
+        if (name === 'back') builder.leaveSettings()
+        return ['accept', 'back', 'buy', 'previousStep', 'nextStep', 'seat', 'jump'].includes(name)
+    }
+
+    /** The builder's buttons, for whoever's at the bench: P1's keys and pad, a guest's too. */
+    function benchAction(name: ActionName) {
+        if (name === 'left') stepCard(-1)
+        if (name === 'right') stepCard(1)
+        if (name === 'forward') builder.stepCategory(-1)
+        if (name === 'backward') builder.stepCategory(1)
+        if (name === 'previousStep') builder.stepFlow(-1)
+        if (name === 'nextStep') builder.stepFlow(1)
+        if (name === 'buy') builder.trade()
+        if (name === 'accept') builder.confirm()
+        if (name === 'restart') enterDrive() // ↵ / Options: off to the race, from anywhere
+    }
+
+    /** A pad's stick or d-pad steps the menus as the arrows do (it repeats while held). */
+    const menuStep = (seat: Seat, direction: NavDirection) => {
+        if (ticker.paused) return pauseMenu.step(direction, seat.inputs.device)
+        if (mode !== 'garage' || takeBench(seat) || benchBusy) return
         if (direction === 'left' || direction === 'right') stepCard(direction === 'left' ? -1 : 1)
         else builder.stepCategory(direction === 'up' ? -1 : 1)
-    })
+    }
+    inputs.events.on('nav', (direction) => menuStep(p1, direction))
 
-    /** On the road, any seat's own buttons: its car, its camera, and the race's start, restart and garage. */
-    function seatAction(seat: Seat, name: string) {
+    /** On the road, any seat's own buttons: its car, its camera, the pause; and the result's two keys. */
+    function seatAction(seat: Seat, name: ActionName) {
         if (ceremony) {
             if (name === 'restart' || name === 'accept') nextFromResult()
-            else if (name === 'garage') enterGarage()
+            else if (name === 'garage' || name === 'back') enterGarage()
             return
         }
         const car = seat.vehicle
         if (name === 'garage') return enterGarage()
+        if (name === 'pause') return pause(seat)
         if (name === 'restart') return race?.state === 'grid' ? arm() : restart()
         if (name === 'forward' && race?.state === 'grid') return arm()
         if (name === 'camera') return toggleView(seat)
@@ -1488,33 +1598,31 @@ async function start() {
 
     /**
      * A guest's buttons. In the paddock they work the builder as P1's do: the first press takes the
-     * bench (their car onto the deck, their vault in the shop), then ← → fit or try a card, ↑ ↓ the
-     * category, □ / X (, on the arrows' half) buys and sells. ✕ / Options goes racing, and a pad's
-     * Create / View leaves. On the road: as P1's.
+     * bench (their car onto the deck, their vault in the shop). ○ / B hands the bench back, and from
+     * off the bench it leaves, as Create / View does. On the road: as P1's.
      */
     function listenGuest(seat: Seat) {
-        const bench = (act: () => void) => {
-            if (takeBench(seat) || benchBusy) return
-            act()
+        const leave = () => {
+            removeSeat(seat)
+            hud.notice('PLAYER LEFT')
         }
         seat.off.push(
             seat.inputs.events.on('action', (name, state) => {
                 if (!state.active || !seats.includes(seat)) return
+                if (ticker.paused) return pauseAction(seat, name)
                 if (mode !== 'garage') return seatAction(seat, name)
-                if (name === 'left' || name === 'right') return bench(() => stepCard(name === 'left' ? -1 : 1))
-                if (name === 'forward' || name === 'backward') return bench(() => builder.stepCategory(name === 'forward' ? -1 : 1))
-                if (name === 'buy') return bench(() => builder.trade())
-                if (name === 'accept' || name === 'restart') return enterDrive()
-                if (name === 'respawn' && seat.inputs.source.pad !== null) {
-                    removeSeat(seat)
-                    hud.notice('PLAYER LEFT')
+                if (trying(name)) return
+                if (name === 'seat') return leave()
+                if (name === 'back') {
+                    if (bench !== seat) return leave()
+                    return void (benchBusy || builder.cancel() || seatBench(p1))
                 }
+                if (name === 'restart') return enterDrive()
+                const benchKeys: ActionName[] = ['left', 'right', 'forward', 'backward', 'buy', 'accept', 'previousStep', 'nextStep']
+                if (!benchKeys.includes(name) || takeBench(seat) || benchBusy) return
+                benchAction(name)
             }),
-            seat.inputs.events.on('nav', (direction) => {
-                if (mode !== 'garage') return
-                if (direction === 'left' || direction === 'right') bench(() => stepCard(direction === 'left' ? -1 : 1))
-                else bench(() => builder.stepCategory(direction === 'up' ? -1 : 1))
-            }),
+            seat.inputs.events.on('nav', (direction) => menuStep(seat, direction)),
         )
     }
 
@@ -1553,10 +1661,24 @@ async function start() {
     /** Seats with a car on the road. */
     const driving = () => seats.filter((seat) => seat.vehicle) as (Seat & { vehicle: VehiclePhysics; visual: VehicleVisual })[]
 
+    /** What the bench's player was holding: the shop's glyphs and the dock follow it. */
+    let benchDevice: Device = 'keys'
     ticker.on(Phase.inputs, () => {
-        for (const seat of seats) {
+        setPadLayer(mode === 'garage' || ceremony || ticker.paused ? 'menu' : 'road')
+        const claimed = p1.inputs.padIndex
+        pads.update(
+            seats.map((seat) => seat.inputs),
+            { joining: mode === 'garage' && seats.length < MAX_SEATS, roaming: mode === 'drive' && seats.length === 1 },
+        )
+        if (p1.inputs.padIndex !== claimed) saveSeats()
+        // A copy: a player's button can end their seat
+        for (const seat of [...seats]) {
             seat.inputs.update()
-            seat.rumble.update(ticker.delta)
+            if (!ticker.paused) seat.rumble.update(ticker.delta)
+        }
+        if (bench.inputs.device !== benchDevice) {
+            benchDevice = bench.inputs.device
+            builder.refreshDevice()
         }
     })
     /** Lights green and out of the tent: the weapons are live. */
@@ -1674,7 +1796,7 @@ async function start() {
         Object.assign(window, {
             rcng: {
                 stage, physics, vehicle, visual, player, ticker, world, race, camera, builder, livery, tent: paddock,
-                combat, rivals, me, arms, hud, standings, carAudio, music, announcer, reactions, raceCalls, inputs, rumble,
+                combat, rivals, me, arms, hud, standings, carAudio, music, announcer, reactions, raceCalls, inputs, rumble, pads, pauseMenu, pause, resume,
                 seats, addSeat, removeSeat, stepGuestCar, takeBench,
                 get bench() { return bench },
                 get carId() { return carId },

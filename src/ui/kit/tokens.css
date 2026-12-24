@@ -83,6 +83,25 @@ body {
     color: var(--cap-ink);
 }
 
+/* A pad's buttons are round: a pill for a name, a circle for a face button or a symbol */
+.cap.is-wide,
+.cap.is-face {
+    border-radius: 8px;
+}
+
+.cap.is-face {
+    padding: 0;
+}
+
+/* Symbols: line drawings in the cap's ink */
+.cap svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.25;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
 /* A housing's outline only shows where the system draws its own colours (forced colours):
    elsewhere it's transparent, so it costs nothing and never shifts the grid. */
 @media (forced-colors: active) {

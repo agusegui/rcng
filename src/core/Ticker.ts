@@ -26,6 +26,11 @@ export class Ticker {
     deltaScaled = this.delta * this.scale
     elapsedScaled = 0
     deltaAverage = 1 / 60
+    /** The game's clock stands still: only the inputs and the picture still run. */
+    paused = false
+
+    /** Seconds spent paused: `elapsed` doesn't count them. */
+    private held = 0
 
     private lastDeltas: number[] = []
     private callbacks: { order: number; callback: TickCallback }[] = []
@@ -40,7 +45,8 @@ export class Ticker {
     }
 
     update(timeMs: number): void {
-        const seconds = timeMs / 1000
+        if (this.paused) this.held = timeMs / 1000 - this.elapsed
+        const seconds = timeMs / 1000 - this.held
         this.delta = Math.min(Math.max(seconds - this.elapsed, 0), this.maxDelta)
         this.elapsed = seconds
         this.deltaScaled = this.delta * this.scale
@@ -50,6 +56,9 @@ export class Ticker {
         if (this.lastDeltas.length > 30) this.lastDeltas.length = 30
         this.deltaAverage = this.lastDeltas.reduce((sum, value) => sum + value, 0) / this.lastDeltas.length
 
-        for (const { callback } of this.callbacks) callback()
+        // A frame that starts paused stays paused to its end: its delta is 0, and a physics step of no
+        // length would leave the cars dead. The inputs still run (they're what resumes), and the picture.
+        const still = this.paused
+        for (const { order, callback } of this.callbacks) if (!(still || this.paused) || order === Phase.inputs || order === Phase.render) callback()
     }
 }
