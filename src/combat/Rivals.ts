@@ -17,6 +17,7 @@ import { buildLoadout, type Build } from '../data/build'
 import { engineTune } from '../data/engines'
 import { shocks, turboCharges, turbos } from '../data/parts'
 import { liveries, paintCells } from '../data/paint'
+import { surfaces } from '../data/surfaces'
 import { tires } from '../data/tires'
 import { vehicles, type VehicleId } from '../data/vehicles'
 import type { Physics } from '../physics/Physics'
@@ -72,6 +73,13 @@ export function pickRivals(player: VehicleId, order: readonly VehicleId[], count
     return picked
 }
 
+/**
+ * How a rival judges a bend, in speed units: `hold` is the cornering pull per unit of tyre grip
+ * (measured at full lock on a pad), `brake` the slowing it counts on, and `smooth` the metres a
+ * bend is averaged over (a kink the road's width lets it cut isn't a corner).
+ */
+const cornering = { hold: 6.5, brake: 7, smooth: 9 }
+
 type Pose = { position: THREE.Vector3; yaw: number }
 
 const inverse = new THREE.Quaternion()
@@ -106,6 +114,8 @@ export class Rival {
     /** Track distance last frame, and how far it has driven since its charges were last filled. */
     private lastAt = 0
     private driven = 0
+    /** The speed each stretch of track can be flown off and still land on it (Track.flightSpeeds). */
+    flight: readonly number[] = []
 
     /** `build`: what it bought in the cup (src/data/economy.ts); none races its signature kit on stock parts. */
     constructor(
@@ -232,17 +242,16 @@ export class Rival {
         inverse.copy(v.quaternion).invert()
         local.copy(target).sub(v.position).applyQuaternion(inverse)
         const angle = Math.atan2(-local.z, local.x) // + = left
-        // How much the road bends over the next stretch
-        let bend = 0
-        const steps = Math.round((look * 1.6) / track.spacing)
-        for (let k = 0; k < steps; k += 2) bend = Math.max(bend, Math.abs(track.samples[(hit.index + k) % track.samples.length].curvature))
 
         c.steering = clamp(angle * 2.2, -1, 1)
         c.accelerating = this.cast.pace
-        if (Math.abs(angle) > 0.65 && speed > 9) c.accelerating = 0.35
-        if ((Math.abs(angle) > 1.1 && speed > 11) || (bend * speed > 1.1 && speed > 14)) {
+        // Quick enough for the bend it's in or the one it can still brake for: ease off, then brake
+        const over = speed - this.cornerSpeed(track, hit.index, speed)
+        if (over > 0) c.accelerating = over > 1 ? 0 : 0.35
+        if (Math.abs(angle) > 0.65 && speed > 9) c.accelerating = Math.min(c.accelerating, 0.35)
+        if (over > 1.5 || (Math.abs(angle) > 1.1 && speed > 11)) {
             c.accelerating = 0
-            c.braking = 0.6
+            c.braking = clamp(over / 6, 0.4, 0.8)
         }
         // Turbo: a few charges a lap, spread over it (one per stretch of lap driven), each on a clear
         // run with the car already rolling; a charge saved past its stretch takes a shorter run. One
@@ -303,6 +312,28 @@ export class Rival {
         if (this.stuckCount >= 3 || this.flipped > 3.5 || this.lost > (sunk ? 2.5 : 6) || v.position.y < -20) this.recover(track)
     }
 
+    /**
+     * The speed to carry here: for every bend it could still have to brake for, what its tyres hold
+     * there (`cornering`) and every crest that would throw it off the road (`flight`), plus what the brakes take off on the way.
+     */
+    private cornerSpeed(track: Track, index: number, speed: number): number {
+        const { samples, spacing } = track
+        const reach = Math.ceil((8 + (speed * speed) / (2 * cornering.brake)) / spacing)
+        const window = Math.max(1, Math.round(cornering.smooth / spacing))
+        let bend = 0
+        for (let k = 0; k < window; k++) bend += samples[(index + k) % samples.length].curvature
+        let best = Infinity
+        for (let k = 0; k < reach; k++) {
+            const at = samples[(index + k) % samples.length]
+            const hold = this.vehicle.spec.wheels.frictionSlip * surfaces[at.surface].grip * this.vehicle.tire.grip[at.surface]
+            const corner = (cornering.hold * hold) / Math.max(Math.abs(bend / window), 1e-4)
+            const fly = this.flight[(index + k) % samples.length] ?? Infinity
+            best = Math.min(best, Math.min(corner, fly * fly) + 2 * cornering.brake * k * spacing)
+            bend += samples[(index + k + window) % samples.length].curvature - at.curvature
+        }
+        return Math.sqrt(best)
+    }
+
     /** Back on the road where it was, facing the right way. */
     recover(track: Track | null): void {
         if (!track) return this.place(this.home, null)
@@ -360,13 +391,17 @@ export class Rivals {
     private lineup: { count: number; homes: Pose[] } | null = null
     /** Seconds after the green light before they start shooting (let the pack spread out). */
     private calm = 0
+    private readonly flight: readonly number[]
 
     constructor(
         private readonly physics: Physics,
         private readonly scene: THREE.Scene,
         private readonly combat: Combat,
         private readonly track: Track | null,
-    ) {}
+        airGravity = 1,
+    ) {
+        this.flight = track?.flightSpeeds(airGravity) ?? []
+    }
 
     /**
      * Build the rivals at their home poses (async: models load). `builds`: each one's cup build (its
@@ -382,6 +417,7 @@ export class Rivals {
                 const tireSpec = tires[build?.tire ?? 'allTerrain']
                 const [body, tire, carArms] = await Promise.all([loadBody(spec), loadTire(tireSpec), loadArsenal(cast.car)])
                 const rival = new Rival(cast, homes[i], build)
+                rival.flight = this.flight
                 const vehicle = new VehiclePhysics(this.physics, spec, tireSpec, homes[i].position)
                 if (build) vehicle.setParts({ engine: engineTune(cast.car, build.engine), turbo: turbos[build.turbo], shocks: shocks[build.shocks] })
                 vehicle.moveTo(homes[i].position, homes[i].yaw)

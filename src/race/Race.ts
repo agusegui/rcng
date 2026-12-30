@@ -97,9 +97,9 @@ const LIGHTS = 3
 const STRAGGLERS = 30
 /**
  * The cool-down lap's cruise for every car home, in `VehiclePhysics.speed` units (the HUD shows
- * speed ×2 ×3.6: about 50 km/h). Slow enough to be out of the race, quick enough not to block it.
+ * speed ×2 ×3.6: about 65 km/h). Slow enough to be out of the race, quick enough not to block it.
  */
-export const COOL_DOWN_SPEED = 7
+export const COOL_DOWN_SPEED = 9
 
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'TH' : (['TH', 'ST', 'ND', 'RD'][n % 10] ?? 'TH')}`
 

@@ -2,7 +2,7 @@
 // catches itself. No mode, no button of its own, no score (VehiclePhysics).
 //
 // Rapier's tyres (folio's, unchanged) keep their full grip past the limit, so a slide never
-// feeds itself, and a locked rear only brakes: the car could not drift. Three things change that:
+// feeds itself, and a locked rear only brakes: the car could not drift. Four things change that:
 // - Breakaway. Past `peak` degrees of slip the rear tyres let go, down to `kinetic` of their grip
 //   at `full`. Ordinary cornering never gets there (the fronts run out first: folio's car pushes
 //   wide), so grip driving is unchanged.
@@ -11,6 +11,8 @@
 // - Self-steer. In a slide the front wheels turn toward the way the car is going, as caster turns
 //   a real car's, by `selfSteer` × the body's slip, up to `lock` × the steering's reach. This is
 //   what makes it catchable on keys: without it every flick spins.
+// - The catch. The faster the flick, the more it spins: past a point the front wheels can't hold it.
+//   A slide that keeps opening has its spin damped, so it settles at an angle instead.
 // The drive modes decide what the throttle does in a slide. In 2H the rear-driven cars (Buggy,
 // Safari, Wedge, Trail) lose up to `power` more rear grip at full throttle, so the throttle holds
 // the slide and lifting tightens it. In 4L the throttle doesn't help and the limiter keeps the car
@@ -36,4 +38,10 @@ export const drift = {
     /** Front wheels turned toward travel per radian of body slip, up to this × the steering's reach. */
     selfSteer: 1,
     lock: 1.4,
+    /**
+     * The catch: a slide still opening past `from` degrees of body slip (read `lead` s ahead) has
+     * its spin damped, by up to `rate` a second at `to`. It never pulls the tail back, only stops
+     * it coming round, so a flick at 120 km/h is a slide, as it is at 65, not a spin to a stop.
+     */
+    catch: { from: 30, to: 60, lead: 0.1, rate: 14 },
 }

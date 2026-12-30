@@ -58,7 +58,8 @@ Surfaces are the reason for the second change. Tires only matter if the ground u
 - **Gaps** (`gaps`): a stretch with no road at all: no deck, no road surface, no kerbs, no collider, and the ground below keeps its own shape (the Moon's rift). Put a full-width kicker before it (`table: 0, landing: 0`, so the ramp ends at the gap's edge) and, if the landing should be a deck, a bridge after it.
   - The track lists each gap in `gapSpans`.
   - `safeDistance(d, runUp, beyond)` moves a distance that's over a gap, or within `runUp` m short of one, to `beyond` m past it. Rival recoveries use 8 / 6 (just past the hole). Race gates, which are also respawn points, use 80 / 60: a whole run-up behind, and far enough past for a car that drove out of the rift to cross the gate on the road.
-  - `nearGap(d)`: within 90 m before a gap. The after-the-flag cruise (player and rivals, `COOL_DOWN_SPEED`) leaves the throttle alone there: 50 km/h can't clear it.
+  - `flightSpeeds(gravity)`: how fast each stretch can be taken and still land on the road, for a car thrown up by a kicker or a crest. Rivals keep under it.
+  - `nearGap(d)`: within 90 m before a gap. The after-the-flag cruise (player and rivals, `COOL_DOWN_SPEED`) leaves the throttle alone there, so a car carries its speed over it.
   - A rival 4 m or more below the road (down the rift) counts as lost and is put back past the gap after 2.5 s.
 - **Colours:** `colors` overrides the desert road colours per surface. Mars has a basalt "asphalt", rust packed dust and a frosted white "snow".
 - **Queries:** a spatial hash on 12 m cells, `nearest(x, z)`, `nearestLocal(x, z, hint)` (race progress) and `poseAt(distance, lateral)` (grid, respawns).
@@ -152,7 +153,7 @@ The Moon was the second concept from that same pair, built with no further gener
 - **The flag:** closing the last lap ends the player's race (`finished`).
   - The lap clock stops. `race.clock`, the real seconds since the green, keeps running to time everyone else home.
   - Rivals are timed by their own progress round the track (`Standings`, passed to `race.classify` every frame). A rival takes the flag when its progress reaches three laps, so it can finish before the player.
-  - Every car home, player or rival, is `Combatant.retired` for its cool-down lap: it holds fire, nothing targets or hurts it, and it cruises at `COOL_DOWN_SPEED` (shown as about 50 km/h) with no turbo, out of the way of the race. `Standings.finish` keeps it in its finishing place in the running order.
+  - Every car home, player or rival, is `Combatant.retired` for its cool-down lap: it holds fire, nothing targets or hurts it, and it cruises at `COOL_DOWN_SPEED` (shown as about 65 km/h) with no turbo, out of the way of the race. `Standings.finish` keeps it in its finishing place in the running order.
   - **Result:** `race.classification` closes once every car is home, or 30 s after the player's flag. Cars still out then are placed by progress, with a projected time and the whole laps they are down. Events: `finish` (the player's result), `finisher` (any car home), `results` (the closed classification).
   - **Enter** returns everyone to the grid and clears it all.
 

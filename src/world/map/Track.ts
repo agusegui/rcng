@@ -392,6 +392,38 @@ export class Track {
         return this.gapSpans.some((span) => (span.to - d + this.length) % this.length < (span.to - span.from + this.length) % this.length + runUp)
     }
 
+    /**
+     * How fast each sample can be taken and still come down on the road (speed units; Infinity where
+     * nothing throws a car up). A car off a kicker or a crest flies straight on while the road bends
+     * away, further with less `gravity` (the map's `airGravity`). For the rivals' lines.
+     */
+    flightSpeeds(gravity: number): number[] {
+        const m = this.samples.length
+        const at = (i: number) => this.samples[((i % m) + m) % m]
+        const height = (i: number) => (at(i).gap ? -Infinity : at(i).position.y + (this.kickerLift.get(((i % m) + m) % m) ?? 0))
+        const back = Math.max(1, Math.round(2 / this.spacing))
+        return this.samples.map((from, i) => {
+            const start = height(i)
+            const slope = (start - height(i - back)) / (back * this.spacing)
+            if (!Number.isFinite(slope)) return Infinity
+            const run = Math.hypot(from.tangent.x, from.tangent.z) || 1
+            const [dx, dz] = [from.tangent.x / run, from.tangent.z / run]
+            for (let speed = 12; speed <= 30; speed++) {
+                const drop = (9.81 * gravity * (1 + slope * slope)) / (2 * speed * speed)
+                for (let k = 1; k * this.spacing < 90; k++) {
+                    const d = k * this.spacing
+                    if (start + slope * d - drop * d * d > height(i + k) + 0.05) continue
+                    if (d < 6) break // the wheels never really left
+                    const to = at(i + k)
+                    const lateral = (from.position.x + dx * d - to.position.x) * to.right.x + (from.position.z + dz * d - to.position.z) * to.right.z
+                    if (Math.abs(lateral) > to.width / 2 - 3.5) return speed - 1
+                    break
+                }
+            }
+            return Infinity
+        })
+    }
+
     /** Whether `distance` is on a kicker (its flanks cover the verge: nothing stands there). */
     onKicker(distance: number): boolean {
         const d = ((distance % this.length) + this.length) % this.length

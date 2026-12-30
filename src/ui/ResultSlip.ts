@@ -60,7 +60,7 @@ export interface SlipData {
     heroSeat?: number | null
     rows: SlipRow[]
     axis: string
-    /** Your vault's side; null when nothing's paid (?free), with `note` in its place. */
+    /** Your vault's side; null when nothing's paid (Free Range), with `note` in its place. */
     receipt: SlipReceipt | null
     /** Every player's vault, in place of `receipt`, when more than one is at the screen. */
     vaults?: SlipVault[]

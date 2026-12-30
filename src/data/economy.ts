@@ -11,8 +11,10 @@
 //   and swapped freely after; sold back, it returns half its price and its slot goes back to stock.
 // - Rivals have vaults too. They're paid by the same rules and, after each race, buy down a plan of
 //   their own: their signature weapons first, then the engine.
-// - `?free`: none of it. Every part is open and builds are the free garage's (`rcng.build.<car>`),
-//   as before the shop. The cup's builds live in its own save (`rcng.cup`), so the two never mix.
+// - That's Tournament. Free Range is none of it: every part is open, any lap, nothing is paid, and
+//   builds are the free garage's (`rcng.build.<car>`). The cup's builds live in its own save
+//   (`rcng.cup`), so the two never mix. The paddock's MODE step picks one (`?free` holds Free Range
+//   for one visit).
 
 import { armors, bombs, guns, rockets } from './arsenal'
 import { stockBuild, tirePrices, type Build } from './build'
@@ -22,8 +24,33 @@ import { shocks, turbos } from './parts'
 import type { TireId } from './tires'
 import type { VehicleId } from './vehicles'
 
-/** ?free: every part open, no money (the free garage). */
-export const FREE = new URLSearchParams(location.search).has('free')
+export type GameMode = 'free' | 'cup'
+const MODE_KEY = 'rcng.mode'
+
+/** The mode picked in the paddock, or null before anyone has. */
+export function savedMode(): GameMode | null {
+    try {
+        const saved = localStorage.getItem(MODE_KEY)
+        return saved === 'free' || saved === 'cup' ? saved : null
+    } catch {
+        return null
+    }
+}
+
+/** False without storage (the address has to carry it). */
+export function saveMode(mode: GameMode): boolean {
+    try {
+        localStorage.setItem(MODE_KEY, mode)
+        return true
+    } catch {
+        return false
+    }
+}
+
+/** Free Range: every part open, no money. Fixed for the page: a change of mode reloads it. */
+export const FREE = new URLSearchParams(location.search).has('free') || savedMode() === 'free'
+export const gameMode: GameMode = FREE ? 'free' : 'cup'
+export const modeNames: Record<GameMode, string> = { free: 'Free Range', cup: 'Tournament' }
 
 export const economy = {
     /** A new vault's credits: two or three cheap parts. */

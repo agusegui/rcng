@@ -136,6 +136,21 @@ export function engineCurve(engine: EngineTune, speed: number, flow = 1): number
     return lerp(engine.torque, engine.power, t * t * (3 - 2 * t) * load)
 }
 
+/**
+ * Pitch inertia, from the wheelbase. Folio's cars have an inertia of 1 all round, whatever their size;
+ * on a long wheelbase the dampers then turned the body further in one step than they had to stop it,
+ * and it shook itself off the ground: the Ridge lifted its driven wheels under power, and on
+ * coilovers it hardly moved. A share of mass × (half the wheelbase)² keeps every car and shock settled.
+ */
+const PITCH_INERTIA = 0.6
+/**
+ * Wheelies: with the front wheels off the ground, how far the nose stands over the road (sine) where
+ * the pull starts to fade and where it's gone, and how far ahead (s) its rise is read. A charge off
+ * the line lifts the nose; without this it carried on over the back.
+ */
+const WHEELIE = { from: 0.06, full: 0.22, lead: 0.12 }
+const pitchInertia = (mass: number, halfWheelbase: number) => PITCH_INERTIA * mass * halfWheelbase * halfWheelbase
+
 export class VehiclePhysics {
     readonly body: RigidBody
     readonly controller: RapierModule.DynamicRayCastVehicleController
@@ -252,7 +267,7 @@ export class VehiclePhysics {
                 .setContactForceEventThreshold(60)
             if (collider.mass !== undefined) {
                 desc = collider.centerOfMass
-                    ? desc.setMassProperties(collider.mass, collider.centerOfMass, { x: 1, y: 1, z: 1 }, { x: 0, y: 0, z: 0, w: 1 })
+                    ? desc.setMassProperties(collider.mass, collider.centerOfMass, { x: 1, y: 1, z: pitchInertia(collider.mass, spec.wheels.offset.x) }, { x: 0, y: 0, z: 0, w: 1 })
                     : desc.setMass(collider.mass)
             } else {
                 desc = desc.setMass(0)
@@ -454,6 +469,14 @@ export class VehiclePhysics {
         // Self-steer only against a slide (body slip with the yaw), never in grip cornering
         const bodySlip = rolling ? Math.atan2(across, Math.abs(along)) : 0
         const selfSteer = bodySlip * yawRate > 0 ? drift.selfSteer * bodySlip : 0
+        // The catch: a slide still opening is damped before it comes round
+        const opening = bodySlip * yawRate > 0 ? THREE.MathUtils.radToDeg(Math.abs(bodySlip) + Math.abs(yawRate) * drift.catch.lead) : 0
+        const held = this.wheelsInContact >= 2 ? THREE.MathUtils.smoothstep(opening, drift.catch.from, drift.catch.to) : 0
+        if (held > 0) {
+            // About the car's up axis, where its inertia is 1
+            const damping = -yawRate * (1 - Math.exp(-drift.catch.rate * held * ticker.deltaScaled))
+            this.body.applyTorqueImpulse({ x: this.upward.x * damping, y: this.upward.y * damping, z: this.upward.z * damping }, true)
+        }
         const reach = this.steeringAmplitude * drift.lock
         const steer = clamp(controls.steering * this.steeringAmplitude - selfSteer, -reach, reach)
         this.steerAngle = steer
@@ -481,6 +504,7 @@ export class VehiclePhysics {
             if (wheel.inContact) loadSum += this.controller.wheelSuspensionForce(index) ?? 0
         })
         const share = this.wheels.length / Math.max(drivenCount, 1)
+        const wheelie = this.wheelieHold(angvel)
         const throttle = Math.abs(controls.accelerating)
         let bindSum = 0
         let spin = 0
@@ -526,7 +550,7 @@ export class VehiclePhysics {
             if (wheel.driven) spin = Math.max(spin, slip)
             wheel.slip += (slip - wheel.slip) * Math.min(1, ticker.delta * 12)
 
-            const pull = controls.accelerating * boostForce * curve * mode.force * share * held * headroom
+            const pull = controls.accelerating * boostForce * curve * mode.force * share * held * headroom * wheelie
             const engineForce = wheel.driven && engineAllowed ? (pull / (1 + overflowSpeed) / this.load) * driveStep * flow : 0
             const sideGrip = (1 - 0.4 * slip) * (index >= 2 && this.handbraking ? drift.handbrake : 1)
             const side = settings.sideFrictionStiffness * this.tire.lateral * shock.lateral * sideGrip
@@ -600,6 +624,18 @@ export class VehiclePhysics {
         this.revs += (revs - this.revs) * Math.min(1, ticker.delta * (freeWheel ? 4 : 10))
 
         this.updateAdvice(inGear ? controls.accelerating : 0, limit, ticker.delta)
+    }
+
+    /** The share of the pull left while the car stands on its back wheels (1: the fronts are down, or all four are up). */
+    private wheelieHold(angvel: { x: number; y: number; z: number }): number {
+        const [right, left, ...rears] = this.wheels
+        if (right.inContact || left.inContact || !rears.some((wheel) => wheel.inContact)) return 1
+        // Against the road under the back wheels, so a climb or a kicker's lip isn't a wheelie
+        const index = rears[0].inContact ? 2 : 3
+        const normal = this.controller.wheelContactNormal(index) ?? { x: 0, y: 1, z: 0 }
+        const rise = this.forward.x * normal.x + this.forward.y * normal.y + this.forward.z * normal.z
+        const rate = angvel.x * this.sideward.x + angvel.y * this.sideward.y + angvel.z * this.sideward.z // + = nose up
+        return 1 - THREE.MathUtils.smoothstep(rise + rate * WHEELIE.lead, WHEELIE.from, WHEELIE.full)
     }
 
     /**
@@ -777,7 +813,7 @@ export class VehiclePhysics {
         const torque =
             Math.abs(upwardDot) > Math.abs(sidewardDot) && Math.abs(upwardDot) > Math.abs(forwardDot)
                 ? new THREE.Vector3(0.8 * this.mass, 0, 0)
-                : new THREE.Vector3(sidewardDot * 0.4 * this.mass, 0, -forwardDot * 0.8 * this.mass)
+                : new THREE.Vector3(sidewardDot * 0.4 * this.mass, 0, -forwardDot * 0.8 * this.mass * pitchInertia(this.mass, this.spec.wheels.offset.x))
         torque.applyQuaternion(this.quaternion)
         this.body.applyTorqueImpulse(torque, true)
     }

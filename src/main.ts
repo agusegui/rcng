@@ -27,6 +27,11 @@ import {
     cupLap,
     cupLaps,
     FREE,
+    gameMode,
+    modeNames,
+    savedMode,
+    saveMode,
+    type GameMode,
     fit,
     leaveSeat,
     loadCareer,
@@ -138,13 +143,14 @@ function initialMap(): string {
     return asked === 'proving' || (asked !== null && Object.hasOwn(maps, asked)) ? asked : redMesa.id
 }
 
-/** `shop`: on from a race's result, so the paddock opens on the parts, not the lap step. */
-function takeLapSwitch(): { name: string; shop: boolean } | null {
+/** `open`: the step the paddock comes back on (the parts, on from a race's result). */
+type SwitchStep = 'mode' | 'lap' | 'tire'
+function takeLapSwitch(): { name: string; open: SwitchStep } | null {
     try {
         const raw = sessionStorage.getItem(SWITCH_KEY)
         sessionStorage.removeItem(SWITCH_KEY)
-        const parsed = JSON.parse(raw ?? 'null') as { name?: unknown; shop?: unknown } | null
-        return parsed && typeof parsed.name === 'string' ? { name: parsed.name, shop: parsed.shop === true } : null
+        const parsed = JSON.parse(raw ?? 'null') as { name?: unknown; open?: unknown } | null
+        return parsed && typeof parsed.name === 'string' ? { name: parsed.name, open: parsed.open === 'mode' || parsed.open === 'tire' ? parsed.open : 'lap' } : null
     } catch {
         return null
     }
@@ -183,10 +189,10 @@ async function start() {
     let mode: Mode = params.get('mode') === 'drive' ? 'drive' : 'garage'
     /** The car on the deck (and P1's on the road): whoever is at the paddock's bench. P1's own is `p1.pick`. */
     let carId = initialCar()
-    // The cup (data/economy.ts): every racer's vault, builds and the round. ?free: the free garage
+    // The cup (data/economy.ts): every racer's vault, builds and the round. Free Range: the free garage
     const career = loadCareer()
     const seatRacer = (index: number): RacerId => `p${index + 1}`
-    /** A car's build: the vault's (owned parts only) in the cup, the free garage's with ?free. */
+    /** A car's build: the vault's (owned parts only) in the cup, the free garage's in Free Range. */
     const carBuild = (car: VehicleId, index = 0) => (FREE ? loadBuild(car) : vaultBuild(vaultOf(career, seatRacer(index)), car))
     let build = carBuild(carId)
     const drivePose = () => (world ? world.gridPose(0) : PROVING_SPAWN)
@@ -391,7 +397,7 @@ async function start() {
         }
     }
     wireCharges()
-    const rivals = params.get('rivals') === '0' ? null : new Rivals(physics, stage.scene, combat, world?.track ?? null)
+    const rivals = params.get('rivals') === '0' ? null : new Rivals(physics, stage.scene, combat, world?.track ?? null, world?.def.airGravity)
     /** A regular's shopping, down its plan (its signature kit, then the engine), as far as its vault reaches. */
     const rivalShopping = (cast: Rival['cast']) =>
         rivalShop(vaultOf(career, rivalRacer(cast.name)), cast.car, rivalPlan(cast.car, { gun: cast.gun, rockets: cast.rockets, bombs: cast.bombs, armor: cast.armor }))
@@ -445,6 +451,11 @@ async function start() {
         lapId: world?.def.id ?? null,
         bestLap,
         onSelectLap: (id) => switchLap(id),
+        mode: {
+            current: gameMode,
+            cup: { number: career.cup.number, round: career.cup.round, laps: [...cupLaps] },
+            onPick: (next) => switchMode(next),
+        },
         goLabel: world ? 'Race' : 'Drive',
         shop: FREE
             ? undefined
@@ -571,20 +582,41 @@ async function start() {
     let switchingLap = false
     function switchLap(id: string, shop = false) {
         if (switchingLap || id === world?.def.id || !Object.hasOwn(maps, id)) return
+        reloadInto(id, maps[id].name, shop ? 'tire' : 'lap')
+    }
+
+    /**
+     * Free Range or Tournament, picked on the MODE step. Prices, vaults, builds and the rivals' cars
+     * all follow from it, so it reloads as a lap does. Tournament goes to the lap the cup is on;
+     * Free Range stays on this one.
+     */
+    function switchMode(next: GameMode) {
+        if (switchingLap) return
+        const kept = saveMode(next)
+        if (next === gameMode) return builder.setCategory('lap') // already in it: on to the next step
+        reloadInto(next === 'cup' ? cupLap(career) : (world?.def.id ?? redMesa.id), modeNames[next], 'mode', (url) => {
+            url.searchParams.delete('free')
+            if (next === 'free' && !kept) url.searchParams.set('free', '')
+        })
+    }
+
+    /** Reload into lap `id`'s paddock behind the curtain (`name` on it), open on a step. */
+    function reloadInto(id: string, name: string, open: SwitchStep, address?: (url: URL) => void) {
         switchingLap = true
         const url = new URL(location.href)
         try {
             localStorage.setItem(MAP_KEY, id)
-            sessionStorage.setItem(SWITCH_KEY, JSON.stringify({ name: maps[id].name, shop }))
+            sessionStorage.setItem(SWITCH_KEY, JSON.stringify({ name, open }))
         } catch {
             url.searchParams.set('map', id) // no storage: the address carries it
         }
         if (url.searchParams.has('map')) url.searchParams.set('map', id)
         if (url.searchParams.has('car')) url.searchParams.set('car', p1.pick)
         url.searchParams.delete('mode')
+        address?.(url)
         // Flags stay bare (?mute, not ?mute=)
         url.search = [...url.searchParams].map(([key, value]) => (value ? `${key}=${encodeURIComponent(value)}` : key)).join('&')
-        void new Curtain(maps[id].name, false).close().then(() => location.replace(url))
+        void new Curtain(name, false).close().then(() => location.replace(url))
     }
 
     // ------------------------------------------------------------------ build
@@ -733,6 +765,7 @@ async function start() {
         race.events.on('state', (state) => {
             if (state === 'running') {
                 music.start()
+                standings?.reset() // the laps count from here, not from wherever the last race left a car
                 tally.reset()
                 tally.counting = true
             }
@@ -772,14 +805,14 @@ async function start() {
     }
     const nameOf = (racer: RacerId | null) => (racer ? (career.names[racer] ?? racer) : '–')
     const ordinal = (n: number) => `${n}${['st', 'nd', 'rd'][n - 1] ?? 'th'}`
-    /** Where ↵ goes: the cup's next lap (or with ?free, the next in the cup's order). */
     /** Where a combatant stands in a list of racers (the end, if it isn't in it). */
     const rank = (order: RacerId[], id: number): number => {
         const racer = racerOf(id)
         const at = racer ? order.indexOf(racer) : -1
         return at < 0 ? order.length : at
     }
-    const nextLap = () => (FREE && world ? cupLaps[((cupLaps as readonly string[]).indexOf(world.def.id) + 1) % cupLaps.length] : cupLap(career))
+    /** Where ↵ goes: the cup's next lap, or in Free Range this one again. */
+    const nextLap = () => (FREE && world ? world.def.id : cupLap(career))
 
     function startCeremony(rows: Classified[], summary: RaceSummary, result: RoundResult | null, was: Map<RacerId, number>, at: { cup: number; round: number; practice: boolean }) {
         if (!world) return
@@ -873,8 +906,8 @@ async function start() {
         const heroSeat = seats[players.indexOf(heroRacer)] ?? p1
         const best = Math.min(...(summary.laps.get(heroSeat.combatant.id) ?? []))
         let slipRows: SlipRow[]
-        let kicker = at.practice ? `${lapName} · practice` : `${lapName} · Cup ${at.cup} · round ${at.round + 1} of ${cupLaps.length}`
-        let axis = at.practice ? 'What they did · nothing paid' : 'Purse by place + bonuses'
+        let kicker = FREE ? `${lapName} · ${modeNames.free}` : at.practice ? `${lapName} · practice` : `${lapName} · Cup ${at.cup} · round ${at.round + 1} of ${cupLaps.length}`
+        let axis = FREE ? 'What they did' : at.practice ? 'What they did · nothing paid' : 'Purse by place + bonuses'
         let corner = { label: 'Best lap', value: Number.isFinite(best) ? formatTime(best, 2) : '–' }
         if (final && result) {
             // The cup's final: its table, places by round, points and the cup bonus
@@ -931,7 +964,7 @@ async function start() {
             const cupPrize = result.cupPayouts.find((p) => p.racer === me)
             if (cupPrize) lines.push([`Cup bonus · ${ordinal(cupPrize.place)}`, cupPrize.total])
             receipt = { title: 'Your vault', lines: lines.slice(-4), was: was.get(me) ?? 0, now: vaultOf(career, me).cr, foot: standing(me) }
-        } else if (FREE) note = 'Free garage (?free): every part open, nothing paid.'
+        } else if (FREE) note = 'Free Range: change the setup and run it again.'
         else note = `Practice: the cup races ${maps[cupLap(career)]?.name ?? cupLap(career)} next. Nothing is paid here.`
         const next = nextLap()
         return {
@@ -945,7 +978,7 @@ async function start() {
             note,
             corner,
             keys: p1.inputs.device === 'keys' ? { device: 'keys', garage: 'G', next: '↵' } : { device: p1.inputs.device, garage: padCap(p1.inputs.device, 'menu', 'back'), next: padCap(p1.inputs.device, 'menu', 'accept') },
-            next: final ? `Cup ${career.cup.number}` : (lapKeys[next] ?? next),
+            next: final ? `Cup ${career.cup.number}` : FREE ? 'Run it again' : (lapKeys[next] ?? next),
             skin: skinVars(p1.pick),
         }
     }
@@ -1428,6 +1461,7 @@ async function start() {
         }
         endCeremony()
         mode = 'drive'
+        if (!FREE && savedMode() === null) saveMode('cup') // raced on as it stood: that's the pick
         if (seats.length > 1) saveSeats() // the pads as they are now
         autoQuality.settle()
         camera.showroom = null
@@ -1454,20 +1488,21 @@ async function start() {
     }
 
     void mountArms()
-    if (lapSwitch) builder.setCategory(lapSwitch.shop ? 'tire' : 'lap') // back from a lap switch: on the lap step (from a result: the shop)
+    if (lapSwitch) builder.setCategory(lapSwitch.open) // back from a switch: on its step (from a result: the shop)
+    else if (!FREE && savedMode() === null) builder.setCategory('mode') // the first visit starts by picking one
     restoreSeats()
     updateSeats()
     if (mode === 'garage') enterGarage()
     else enterDrive()
 
     /**
-     * ← → in the garage. On the lap step each one loads a lap, so after a switch they wait for
+     * ← → in the garage. On the mode and lap steps each one reloads the page, so after a switch they wait for
      * the curtain and half a second more: a key or stick still held from the last pick would
      * otherwise chain one reload into the next.
      */
     let lapStepsFrom = curtain ? Infinity : 0
     const stepCard = (step: number) => {
-        if (builder.currentCategory === 'lap' && performance.now() < lapStepsFrom) return
+        if ((builder.currentCategory === 'lap' || builder.currentCategory === 'mode') && performance.now() < lapStepsFrom) return
         builder.stepCard(step)
     }
 
@@ -1511,7 +1546,7 @@ async function start() {
         if (mode === 'garage' && benchKeys.includes(name) && (takeBench(p1) || benchBusy)) return
         if (name === 'nextVehicle') return void selectCar(nextCar(carId, 1, p1))
         if (name === 'nextTire' || name === 'previousTire') {
-            // T / [ ]: the next tyre you own (all of them with ?free)
+            // T / [ ]: the next tyre you own (all of them in Free Range)
             const mine = tireOrder.filter((id) => owns(benchVault(), carId, 'tire', id))
             const step = name === 'nextTire' ? 1 : -1
             return setBuild({ tire: mine[(mine.indexOf(build.tire) + step + mine.length) % mine.length] })

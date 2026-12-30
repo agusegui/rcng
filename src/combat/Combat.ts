@@ -83,6 +83,7 @@ interface Bomb {
     body: RigidBody
     mesh: THREE.Object3D
     light: THREE.Object3D | null
+    glow: THREE.Sprite
     /** Mesh-local fuse tip (barrels sputter there). */
     fuse: THREE.Vector3 | null
     owner: Combatant
@@ -127,8 +128,14 @@ const MAX_BOMBS = 32
 const RAM_FORCE = 140
 const RAM_DAMAGE = 0.035
 
-const lightGeometry = new THREE.SphereGeometry(0.028, 6, 4)
-const lightMaterial = new THREE.MeshBasicMaterial({ color: '#ff2a14' })
+const lightGeometry = new THREE.SphereGeometry(0.08, 8, 6)
+/** Brighter than white in red, so the look's bloom picks it up. */
+const bombRed = new THREE.Color('#ff2a14').multiplyScalar(2.2)
+const lightMaterial = new THREE.MeshBasicMaterial({ color: bombRed })
+/** A soft red round of light about a bomb. Drawn over, not added: added light is lost on pale sand. */
+const glowMaterial = new THREE.SpriteMaterial({ color: '#ff2a14', map: glowTexture(), transparent: true, opacity: 0.8, depthWrite: false, fog: false })
+/** The glow's width at full blink (m). */
+const GLOW_SIZE: Record<Bomb['kind'], number> = { puck: 2.8, barrel: 3, cluster: 3, bomblet: 1.8 }
 
 export class Combat {
     readonly combatants: Combatant[] = []
@@ -582,7 +589,7 @@ export class Combat {
         const spec = c.loadout.bombs
         const v = c.vehicle
         const exit = v.spec.arms?.bombs ?? [-2, 0.2, 0]
-        position.set(...exit).applyQuaternion(v.quaternion).add(v.position)
+        position.set(exit[0] - 0.25, exit[1], exit[2]).applyQuaternion(v.quaternion).add(v.position)
         const body = v.body.linvel()
         linvel.set(body.x, body.y, body.z).multiplyScalar(spec.kind === 'barrel' ? 0.55 : 0.4).addScaledVector(v.forward, -2.2)
         linvel.y = Math.min(linvel.y, 0) - 0.5
@@ -626,14 +633,7 @@ export class Combat {
                 .setAngularDamping(kind === 'barrel' ? 0.15 : 0.8)
                 .setCcdEnabled(true),
         )
-        const shape =
-            kind === 'puck'
-                ? rapier.ColliderDesc.cylinder(0.05, 0.15).setMass(0.35).setFriction(0.9)
-                : kind === 'barrel'
-                  ? rapier.ColliderDesc.cylinder(0.16, 0.15).setRotation(new THREE.Quaternion().setFromAxisAngle(X, Math.PI / 2)).setMass(0.6).setFriction(0.6)
-                  : kind === 'cluster'
-                    ? rapier.ColliderDesc.cylinder(0.12, 0.13).setMass(0.45).setFriction(0.7)
-                    : rapier.ColliderDesc.ball(0.06).setMass(0.1).setFriction(0.8)
+        const shape = bombBody(rapier, kind)
         world.createCollider(shape.setRestitution(0.25).setCollisionGroups(BOMB_GROUPS), body)
 
         const mesh = this.weapons?.getObjectByName(`bomb_${kind}`)?.clone(true) ?? fallbackBomb()
@@ -641,13 +641,17 @@ export class Combat {
         mesh.quaternion.copy(rotation)
         this.scene.add(mesh)
         const data = extras<{ light?: [number, number, number]; fuse?: [number, number, number] }>(mesh)
+        // The barrel's fuse sputters; the rest carry a red lamp. All of them glow, so they show from far off
         let light: THREE.Object3D | null = null
-        if (kind === 'puck' || kind === 'bomblet') {
+        if (kind !== 'barrel') {
             light = new THREE.Mesh(lightGeometry, lightMaterial)
-            light.position.set(...(data?.light ?? [0, 0.08, 0]))
+            light.position.set(...(data?.light ?? [0, 0.15, 0]))
             mesh.add(light)
         }
-        const bomb: Bomb = { kind, body, mesh, light, fuse: data?.fuse ? new THREE.Vector3(...data.fuse) : null, owner, age: 0, armed: false, done: false, ...tune }
+        const glow = new THREE.Sprite(glowMaterial)
+        glow.position.copy(at)
+        this.scene.add(glow)
+        const bomb: Bomb = { kind, body, mesh, light, glow, fuse: data?.fuse ? new THREE.Vector3(...data.fuse) : null, owner, age: 0, armed: false, done: false, ...tune }
         this.bombs.push(bomb)
         this.bombByBody.set(body.handle, bomb)
     }
@@ -677,7 +681,13 @@ export class Combat {
                     continue
                 }
             }
-            if (bomb.light) bomb.light.visible = (this.clock * (bomb.armed ? 5 : 1.6)) % 1 < 0.45
+            // A slow blink while it arms, a quick one once it's live; the glow swells with it and never goes out
+            const lit = (this.clock * (bomb.armed ? 5 : 1.6)) % 1 < 0.45
+            if (bomb.light) bomb.light.visible = lit
+            const size = GLOW_SIZE[bomb.kind] * (lit ? 1 : 0.6)
+            bomb.glow.scale.setScalar(bomb.glow.scale.x + (size - bomb.glow.scale.x) * Math.min(1, dt * 24))
+            bomb.glow.position.copy(bomb.mesh.position)
+            bomb.glow.position.y += 0.3
             if (bomb.fuse) this.fx.sputter(position.copy(bomb.fuse).applyQuaternion(bomb.mesh.quaternion).add(bomb.mesh.position))
             if (bomb.armed) {
                 const trigger = bomb.trigger * bomb.trigger
@@ -718,6 +728,7 @@ export class Combat {
             this.bombByBody.delete(bomb.body.handle)
         }
         bomb.mesh.removeFromParent()
+        bomb.glow.removeFromParent()
     }
 
     private detonate(bomb: Bomb): void {
@@ -861,5 +872,34 @@ function fallbackRound(): THREE.Object3D {
 }
 
 function fallbackBomb(): THREE.Object3D {
-    return new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.1, 8), new THREE.MeshStandardMaterial({ color: '#333' }))
+    return new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.14, 8), new THREE.MeshStandardMaterial({ color: '#cf2a20' }))
+}
+
+/** A bomb's collider, the size of its model (art/arsenal/build_arsenal.py, bombs_units). */
+function bombBody(rapier: Physics['rapier'], kind: Bomb['kind']) {
+    switch (kind) {
+        case 'puck':
+            return rapier.ColliderDesc.cylinder(0.11, 0.33).setMass(0.35).setFriction(0.9)
+        case 'barrel':
+            return rapier.ColliderDesc.cylinder(0.32, 0.31).setRotation(new THREE.Quaternion().setFromAxisAngle(X, Math.PI / 2)).setMass(0.6).setFriction(0.6)
+        case 'cluster':
+            return rapier.ColliderDesc.cylinder(0.25, 0.27).setMass(0.45).setFriction(0.7)
+        case 'bomblet':
+            return rapier.ColliderDesc.ball(0.156).setMass(0.1).setFriction(0.8)
+    }
+}
+
+/** White, soft all the way out, and thin in the middle so the bomb shows through. */
+function glowTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 64
+    const context = canvas.getContext('2d')!
+    const fade = context.createRadialGradient(32, 32, 0, 32, 32, 32)
+    fade.addColorStop(0, 'rgb(255 255 255 / 0.3)')
+    fade.addColorStop(0.25, 'rgb(255 255 255 / 0.5)')
+    fade.addColorStop(0.6, 'rgb(255 255 255 / 0.16)')
+    fade.addColorStop(1, 'rgb(255 255 255 / 0)')
+    context.fillStyle = fade
+    context.fillRect(0, 0, 64, 64)
+    return new THREE.CanvasTexture(canvas)
 }

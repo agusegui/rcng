@@ -5,10 +5,10 @@
 //   cards  what you have: the open category's parts, each with its lap fit and price;
 //   sheet  what it does: the build's lap fit vs stock, by terrain, and its stats.
 //
-// A stepper over the scene says where you are in the flow (lap → car → parts → race); the go
+// A stepper over the scene says where you are in the flow (mode → lap → car → parts → race); the go
 // key sits under the sheet, and the dock under the rail holds how the game runs (QUALITY: its
 // cards are the tiers, its sheet the frame rate now and what a tier changes; CONTROLS: the pad or the
-// keyboard drawn over the scene, ControlsPanel). The lap step's cards are the laps: picking one loads that world
+// keyboard drawn over the scene, ControlsPanel). The mode step picks Free Range or Tournament (it reloads too). The lap step's cards are the laps: picking one loads that world
 // (main.ts reloads the page into its paddock), and hovering one judges the build against it. Hovering a card tries it on (the sheet previews it); clicking, or
 // ← →, fits it. Nothing else is printed: no key hints, no captions.
 //
@@ -16,9 +16,9 @@
 // ← → (or a click) stops on it and its readout offers it (B BUY, or NEED what's short); B (✕ on a pad) or a
 // second click pays and fits it. B (□) on a fitted part arms a sale (SELL +half?), B again sells it and
 // the slot goes back to stock. The vault's credits sit at the top of the sheet. Without `shop`
-// (?free) every part is open, as before the cup.
+// (Free Range) every part is open and no card has a price.
 
-import { partIn, priceOf, sellPrice, type Slot } from '../data/economy'
+import { modeNames, partIn, priceOf, sellPrice, type GameMode, type Slot } from '../data/economy'
 import { buildStats, statLabels, terrainLabels, tirePrices, trackFit, type Build, type StatId, type Terrain, type TrackMix } from '../data/build'
 import { armorOrder, armors, bombOrder, bombs, gunOrder, guns, rocketOrder, rockets } from '../data/arsenal'
 import { customPaintPrice, liveries, swatches, type PaintColors } from '../data/paint'
@@ -38,10 +38,11 @@ import { skinVars } from './kit/skins'
 import './kit/tokens.css'
 import './builder.css'
 
-export type Category = 'lap' | 'car' | 'paint' | 'tire' | 'block' | 'cams' | 'intake' | 'turbo' | 'shocks' | 'gun' | 'rockets' | 'bombs' | 'armor' | 'quality' | 'radio' | 'controls'
+export type Category = 'mode' | 'lap' | 'car' | 'paint' | 'tire' | 'block' | 'cams' | 'intake' | 'turbo' | 'shocks' | 'gun' | 'rockets' | 'bombs' | 'armor' | 'quality' | 'radio' | 'controls'
 
-/** In ↑ ↓ order. The lap and the car are steps, so they have no rail row; the parts sit in the rail's four groups, the settings in the dock. */
+/** In ↑ ↓ order. The mode, the lap and the car are steps, so they have no rail row; the parts sit in the rail's four groups, the settings in the dock. */
 const categories: { id: Category; label: string; group?: 'body' | 'engine' | 'chassis' | 'arsenal' }[] = [
+    { id: 'mode', label: 'Mode' },
     { id: 'lap', label: 'Lap' },
     { id: 'car', label: 'Car' },
     { id: 'paint', label: 'Paint', group: 'body' },
@@ -64,10 +65,14 @@ const categories: { id: Category; label: string; group?: 'body' | 'engine' | 'ch
 type Setting = 'quality' | 'radio' | 'controls'
 const settings: Category[] = ['quality', 'radio', 'controls'] satisfies Setting[]
 
+/** The steps before the parts. */
+const flowSteps: Category[] = ['mode', 'lap', 'car']
+
 /** The engine categories are the hood ones: they open the bay. */
 export const engineCategories: Category[] = ['block', 'cams', 'intake', 'turbo']
 
 interface Change {
+    mode?: GameMode
     lap?: string
     car?: VehicleId
     build?: Partial<Build>
@@ -84,6 +89,8 @@ interface Card {
     swatches?: string[]
     /** A lap's outline (SVG), inked on the lightbox in place of a render. */
     outline?: string
+    /** Several renders side by side (Free Range: what's open). */
+    thumbs?: string[]
     /** A quality tier's cost on this screen, as lit cells of 16, inked on the lightbox. */
     meter?: number
     /** A song's loudness over its length, as columns of lit cells (0–8), inked on the lightbox. */
@@ -115,6 +122,8 @@ export interface BuilderOptions {
     bestLap?: (lapId: string, car: VehicleId) => number | null
     /** A lap was picked (it may be the one that's loaded). */
     onSelectLap?: (id: string) => void
+    /** Free Range or Tournament (none: no mode step). */
+    mode?: ModeOptions
     /** "Race" on a lap, "Drive" on the proving grid. */
     goLabel: string
     onSelectCar: (id: VehicleId) => void
@@ -135,12 +144,20 @@ export interface BuilderOptions {
         /** Two players on the keyboard. */
         split: () => boolean
     }
-    /** The cup's shop (none: ?free, every part open). */
+    /** The cup's shop (none: Free Range, every part open). */
     shop?: ShopOptions
     /** Split screen: who's at the bench (their tag and colour), or null alone. */
     seat?: () => { tag: string; color: string } | null
     /** A car another player is driving: their tag (its card can't be picked), or null. */
     takenBy?: (car: VehicleId) => string | null
+}
+
+export interface ModeOptions {
+    current: GameMode
+    /** Where the cup is: its laps in order, and the round to race next (0-based). */
+    cup: { number: number; round: number; laps: string[] }
+    /** A mode was picked (it may be the one that's on). */
+    onPick: (mode: GameMode) => void
 }
 
 export interface ShopOptions {
@@ -199,7 +216,7 @@ const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export class Builder {
     private readonly root: HTMLElement
     private readonly rows = new Map<Category, HTMLElement>()
-    private readonly steps: Partial<Record<'lap' | 'car' | 'parts', HTMLElement>>
+    private readonly steps: Partial<Record<'mode' | 'lap' | 'car' | 'parts', HTMLElement>>
     private readonly trackName: HTMLElement
     private readonly fitWell: HTMLElement
     private readonly cardRow: HTMLElement
@@ -229,8 +246,9 @@ export class Builder {
     constructor(parent: HTMLElement, private readonly options: BuilderOptions) {
         const go = options.goLabel
         const laps = !!options.laps?.length
-        const step = (index: number, name: string, label: string) =>
-            `<button class="bd-step" type="button" data-step="${name}"><small>${String(index + (laps ? 1 : 0)).padStart(2, '0')}</small>${label}</button>`
+        let count = 0
+        const step = (name: string, label: string) =>
+            `<button class="bd-step" type="button" data-step="${name}"><small>${String(++count).padStart(2, '0')}</small>${label}</button>`
         parent.insertAdjacentHTML(
             'beforeend',
             `<div class="bd">
@@ -241,10 +259,11 @@ export class Builder {
                 <div class="bd-mid">
                     <nav class="bd-steps">
                         <div class="bd-steps-well">
-                            ${laps ? '<button class="bd-step" type="button" data-step="lap"><small>01</small>Lap</button>' : ''}
-                            ${step(1, 'car', 'Car')}
-                            ${step(2, 'parts', 'Parts')}
-                            ${step(3, 'go', go)}
+                            ${options.mode ? step('mode', 'Mode') : ''}
+                            ${laps ? step('lap', 'Lap') : ''}
+                            ${step('car', 'Car')}
+                            ${step('parts', 'Parts')}
+                            ${step('go', go)}
                         </div>
                     </nav>
                     <section class="bd-cards"></section>
@@ -279,6 +298,7 @@ export class Builder {
         this.vaultSeat = root.querySelector('.bd-vault-seat')
         this.vaultKeys = root.querySelector('.bd-vault-keys')
         this.steps = {
+            mode: root.querySelector<HTMLElement>('[data-step="mode"]') ?? undefined,
             lap: root.querySelector<HTMLElement>('[data-step="lap"]') ?? undefined,
             car: root.querySelector<HTMLElement>('[data-step="car"]')!,
             parts: root.querySelector<HTMLElement>('[data-step="parts"]')!,
@@ -286,6 +306,7 @@ export class Builder {
 
         if (options.controls) this.controls = new ControlsPanel(this.cardRow.parentElement!, options.controls)
 
+        this.steps.mode?.addEventListener('click', () => this.setCategory('mode'))
         this.steps.lap?.addEventListener('click', () => this.setCategory('lap'))
         this.steps.car!.addEventListener('click', () => this.setCategory('car'))
         this.steps.parts!.addEventListener('click', () => this.setCategory(this.partCategory))
@@ -398,7 +419,7 @@ export class Builder {
         this.category = category
         this.focus = null
         this.selling = false
-        if (category !== 'car' && category !== 'lap' && !settings.includes(category)) this.partCategory = category
+        if (!flowSteps.includes(category) && !settings.includes(category)) this.partCategory = category
         this.setPreview(null)
         this.renderRail()
         this.rows.get(category)?.scrollIntoView({ block: 'nearest' }) // the rail scrolls on short screens
@@ -417,9 +438,9 @@ export class Builder {
         else if (!open) this.controls.close()
     }
 
-    /** L1 / R1: the previous / next step of the flow (lap, car, parts). */
+    /** L1 / R1: the previous / next step of the flow (mode, lap, car, parts). */
     stepFlow(step: number): void {
-        const flow: Category[] = [...(this.options.laps?.length ? (['lap'] as const) : []), 'car', this.partCategory]
+        const flow: Category[] = [...(this.options.mode ? (['mode'] as const) : []), ...(this.options.laps?.length ? (['lap'] as const) : []), 'car', this.partCategory]
         if (settings.includes(this.category)) return this.leaveSettings()
         const at = flow.indexOf(this.category)
         const next = flow[Math.max(0, Math.min(flow.length - 1, at + step))]
@@ -428,12 +449,12 @@ export class Builder {
 
     /**
      * ✕ / A: go on. It buys the card you've stopped on (or sells, if that's the question), else it's
-     * the next step: lap, car, parts, and off to the race. From a setting, back to the parts.
+     * the next step: mode, lap, car, parts, and off to the race. From a setting, back to the parts.
      */
     confirm(): void {
         if (this.focus !== null || this.selling) return this.trade()
         if (settings.includes(this.category)) return this.leaveSettings()
-        if (this.category === 'lap' || this.category === 'car') return this.stepFlow(1)
+        if (flowSteps.includes(this.category)) return this.stepFlow(1)
         this.options.onGo()
     }
 
@@ -454,13 +475,14 @@ export class Builder {
 
     /** ↑ ↓: previous / next category (the car sits above Paint). */
     stepCategory(step: number): void {
-        const order = categories.filter((c) => (c.id !== 'lap' || this.options.laps?.length) && (!settings.includes(c.id) || this.docks.has(c.id)))
+        const order = categories.filter((c) => (c.id !== 'mode' || this.options.mode) && (c.id !== 'lap' || this.options.laps?.length) && (!settings.includes(c.id) || this.docks.has(c.id)))
         const index = order.findIndex((c) => c.id === this.category)
         this.setCategory(order[(index + step + order.length) % order.length].id)
     }
 
     /** ← →: fit the neighbouring card of the open category. */
     stepCard(step: number): void {
+        if (this.category === 'mode') return this.options.mode?.onPick(this.options.mode.current === 'free' ? 'cup' : 'free')
         if (this.category === 'lap') return this.stepLap(step)
         if (this.category === 'car') return this.stepCar(step)
         if (this.category === 'quality') return this.stepQuality(step)
@@ -563,6 +585,7 @@ export class Builder {
     private apply(change: Change): void {
         this.preview = null
         this.options.onPreview?.(null)
+        if (change.mode) this.options.mode?.onPick(change.mode)
         if (change.lap) this.options.onSelectLap?.(change.lap)
         if (change.car) this.options.onSelectCar(change.car)
         if (change.build) this.options.onChange(change.build)
@@ -603,7 +626,7 @@ export class Builder {
     // ------------------------------------------------------------------ render
 
     private renderRail(): void {
-        const on = this.category === 'lap' || this.category === 'car' ? this.category : settings.includes(this.category) ? null : 'parts'
+        const on = flowSteps.includes(this.category) ? this.category : settings.includes(this.category) ? null : 'parts'
         for (const [name, button] of Object.entries(this.steps)) button?.classList.toggle('is-active', name === on)
         for (const [id, row] of this.rows) row.classList.toggle('is-active', id === this.category)
         for (const [id, row] of this.docks) row.classList.toggle('is-active', id === this.category)
@@ -624,7 +647,7 @@ export class Builder {
         const fits =
             this.category === 'lap'
                 ? this.cards.map((card) => trackFit(this.car.id, this.build, this.lap(card.change.lap)!.mix).total) // the build on each lap
-                : mix && this.category !== 'car' && !settings.includes(this.category)
+                : mix && !flowSteps.includes(this.category) && !settings.includes(this.category)
                   ? this.cards.map((card) => trackFit(this.car.id, { ...this.build, ...card.change.build }, mix).total)
                   : null
         const telling = !!fits && new Set(fits.map(percent)).size > 1
@@ -645,6 +668,8 @@ export class Builder {
     private cardHtml(card: Card, index: number, fit: number | null): string {
         const box = card.swatches
             ? `<div class="bd-box is-paint">${card.swatches.map((color) => `<i style="background:${color}"></i>`).join('')}</div>`
+            : card.thumbs
+              ? `<div class="bd-box is-many">${card.thumbs.map((src) => `<img src="${src}" alt="" draggable="false">`).join('')}</div>`
             : card.outline
               ? `<div class="bd-box is-lap">${card.outline}</div>`
               : card.meter !== undefined
@@ -683,7 +708,7 @@ export class Builder {
                 right = `<span>${shop.keys?.().buy ?? 'B'} buy ${number(card.price)}</span>`
             } else right = `<span class="${short > 0 ? 'is-short' : ''}">${credits(card.price)}</span>`
         } else if (shop && part && card.price) right = '<span>Owned</span>'
-        else right = card.price !== null ? `<span>${credits(card.price)}</span>` : ''
+        else right = shop || !shopSlots.includes(this.category) ? '' : '<span>Open</span>' // Free Range: no prices
         return `<div class="bd-card${card.fitted ? ' is-fitted' : ''}${focused ? ' is-focus' : ''}${card.custom ? ' is-custom' : ''}${card.taken ? ' is-taken' : ''}" role="button" tabindex="-1" data-index="${index}">
             ${box}
             <span class="bd-card-name">${card.name}</span>
@@ -696,10 +721,12 @@ export class Builder {
         const build = this.build
         const car = this.car.id
         switch (category) {
+            case 'mode':
+                return this.modeCards()
             case 'lap':
                 return (this.options.laps ?? []).map((lap) => ({
                     name: lap.name,
-                    tagline: `${Math.round(lap.length)} m · ${lap.blurb}`,
+                    tagline: `${this.roundOf(lap.id)}${Math.round(lap.length)} m · ${lap.blurb}`,
                     outline: lapOutline(lap),
                     price: null,
                     note: formatTime(this.options.bestLap?.(lap.id, car) ?? null, 1),
@@ -766,6 +793,42 @@ export class Builder {
             case 'controls':
                 return []
         }
+    }
+
+    /** Free Range shows what's open; Tournament its laps in order, the ones raced already faint. */
+    private modeCards(): Card[] {
+        const mode = this.options.mode
+        if (!mode) return []
+        const { number, round, laps } = mode.cup
+        const outlines = laps.map((id) => this.lap(id)).filter((lap) => lap !== null)
+        return [
+            {
+                name: modeNames.free,
+                tagline: 'Any lap, every part open. Find the setup that suits it.',
+                thumbs: ['/ui/parts/tire-mudTerrain.jpg', `/ui/parts/${this.car.id}-turbo-single.jpg`, '/ui/parts/shock-coilover.jpg'],
+                price: null,
+                tag: 'ALL PARTS',
+                fitted: mode.current === 'free',
+                change: { mode: 'free' },
+            },
+            {
+                name: modeNames.cup,
+                tagline: 'Lap by lap for prize money. Arm the car as you win.',
+                outline: outlines.map((lap, i) => `<span class="${i < round ? 'is-raced' : ''}">${lapOutline(lap, 32)}</span>`).join(''),
+                price: null,
+                tag: `CUP ${number}`,
+                note: `Round ${round + 1}/${laps.length}`,
+                fitted: mode.current === 'cup',
+                change: { mode: 'cup' },
+            },
+        ]
+    }
+
+    /** In a tournament, a lap's place in the cup, for its card: 'Round 2, up next · '. */
+    private roundOf(lapId: string): string {
+        const mode = this.options.mode
+        const at = mode?.current === 'cup' ? mode.cup.laps.indexOf(lapId) : -1
+        return at < 0 ? '' : `Round ${at + 1}${at === mode!.cup.round ? ', up next' : ''} · `
     }
 
     /**
@@ -950,13 +1013,13 @@ export class Builder {
  * it turns): a soft road under a fine line, broken where a gap leaves no road, and the start
  * line across it.
  */
-function lapOutline(lap: LapOption): string {
+function lapOutline(lap: LapOption, width = 96): string {
     const points = lap.outline.runs.flat()
     const xs = points.map(([x]) => x)
     const zs = points.map(([, z]) => z)
     const [minX, maxX, minZ, maxZ] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]
     // The box draws at about 96 × 52 px: the start tick is 10 px long whatever the lap's size
-    const perPixel = Math.max((maxX - minX) / 96, (maxZ - minZ) / 52)
+    const perPixel = Math.max((maxX - minX) / width, (maxZ - minZ) / 52)
     const d = lap.outline.runs.map((run) => `M${run.map(([x, z]) => `${x} ${z}`).join(' L')}${lap.outline.closed ? 'Z' : ''}`).join(' ')
     const [[ax, az], [bx, bz]] = lap.start
     const [cx, cz] = [(ax + bx) / 2, (az + bz) / 2]

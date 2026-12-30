@@ -24,7 +24,7 @@ A build-your-car racing game, grown one validated slice at a time. Tyres, turbos
 - **Slice 6:** **the arsenal**: racing little wars. Four new builder slots under an **Arsenal** heading:
   - **Gun.** A swivel gun on a post that tracks whoever is ahead inside its arc. Choose the **Rattler** (wood stock, curved magazine), the **Twin Rattler** behind a riveted shield, or the six-barrel **Buzzsaw**, which spins up before it fires.
   - **Rockets.** A pod on each side, fired left, right, left… Each tube rearms on its own, and the rounds sit visibly in the tubes. **Darts** fly straight, **Hornet Pods** lean toward a target, and **Seekers** lock on.
-  - **Bombs.** Dropped from the back. **Pucks** sit armed with a blinking light, **Barrels** roll after you on a short fuse, and the **Cluster Can** pops open into four bomblets.
+  - **Bombs.** Dropped from the back. They're red, about 0.6 m across, and glow red with a blink that quickens once they're live, so they show from the road camera. **Pucks** sit and wait, **Barrels** roll after you on a short fuse, and the **Cluster Can** pops open into four bomblets.
   - **Armor.** **Grille Kit**, **Riveted Plates** or **Juggernaut** (with a ram on the nose). Each tier adds hull and shrugs off part of every hit, but adds weight: launch and top end drop.
   - Every car has its own brackets, built off its structure to its hard points (`arms` in `vehicles.ts`), and its own armour pieces fitted to its panels. Hovering an armour card tries it on in the paddock.
   - **Blasts** are folio-2025's explosion: every car in the radius is thrown out and up, and its fireball is folio's, ported. Bombs caught in a blast go off in a chain.
@@ -33,7 +33,7 @@ A build-your-car racing game, grown one validated slice at a time. Tyres, turbos
   - The HUD shows hull, the three weapons with ammo and rearm, a lock bracket, name tags with hull, hit markers, a kill feed and wrecks (see [The HUD](#the-hud)). All sounds are synthesised (M mutes).
 - **Slice 7:** **drive modes.** Every car has a transfer case, and you shift it on the move with X, as in a real 4x4:
   - **2H, Normal.** High range, and only the car's own axle is driven: the rear, or the front on the transverse Hatch and Ridge. Tall gearing keeps the revs low, so the car is quick and smooth on firm ground.
-  - **4L, 4x4 Low.** Low range, all four wheels driven, centre locked. It pulls from a crawl up steep climbs and through sand and mud. The limiter cuts in around 50 km/h, though (48 for a stock Buggy, 55 for the Wedge), and on grippy ground the locked centre binds in turns.
+  - **4L, 4x4 Low.** Low range, all four wheels driven, centre locked. It pulls from a crawl up steep climbs and through sand and mud. The limiter cuts in around 65 km/h, though (62 for a stock Buggy), and on grippy ground the locked centre binds in turns.
   - The mode works through the parts. The engine's character (Nm per hp) decides how badly 2H lugs on a climb, and its top end sets 4L's limiter. The tyres decide how long 2H holds on loose ground: Mud-Terrains stay in 2H through the ford, Sand Paddles stay in 2H on the wash, and Streets bog. They also decide how much 4L binds on tarmac. See [Drive modes](#drive-modes).
   - The HUD shows a 2H / 4L switch and a tach to the engine family's redline. When the ground asks for the other mode, that side of the switch blinks red. Rivals shift too.
 - **Slice 8:** **drift**, kept simple. Brake while steering and the tail swings out; hold the throttle to keep it out; the car catches itself. There is no drift button, mode or score. Sliding is the quick way round a hairpin, at the cost of speed. A sliding tyre throws up dust (rubber smoke on tarmac), and hisses (it squeals on tarmac). See [Drift](#drift).
@@ -101,8 +101,8 @@ pnpm optimize       # art/export/**/*.glb → public/models/** (meshopt)
 | Start the lights | Enter, or throttle at the grid | R2 (RT) |
 | Restart from the grid | Enter | in the pause menu |
 | Paddock ↔ race | G; Enter or the Race button leaves the tent | in the pause menu; Options (Menu) leaves the tent |
-| In the paddock: previous / next part (on the LAP step: load the previous / next lap), previous / next category | ← → / ↑ ↓ (or A D / W S) | left stick or d-pad (repeats while held) |
-| In the paddock: go on (buy the part in focus, else the next step: lap, car, parts, race) | | ✕ (A) |
+| In the paddock: previous / next part (on the MODE and LAP steps: load the other mode, the previous / next lap), previous / next category | ← → / ↑ ↓ (or A D / W S) | left stick or d-pad (repeats while held) |
+| In the paddock: go on (buy the part in focus, else the next step: mode, lap, car, parts, race) | | ✕ (A) |
 | In the paddock: back | | ○ (B) |
 | In the paddock: previous / next step | | L1 / R1 (LB / RB) |
 | In the paddock: buy the part in focus; on a fitted part, sell it (press twice) | B (P2 on the arrows: ,) | □ (X) |
@@ -150,8 +150,10 @@ Each view draws its own shadows and runs its own post at its own size, so four v
 | Wheelbase / track | 2.13 m / 1.66 m | 2.30 m / 1.60 m | 2.25 m / 1.78 m | 2.30 m / 1.60 m | 2.42 m / 1.70 m | 2.66 m / 1.70 m |
 | Engine | front, under a rear-hinged hood with a scoop | rear, under a lid hinged at the roof | front, under a hood hinged at the cowl | front, under a hood hinged at the cowl, with a raised dome | front, under a hood hinged at the cowl | front, under a hood hinged at the cowl |
 | Centre of mass | mid-wheelbase | 0.15 m behind it (rear engine, ~57% rear) | 0.13 m ahead of it (rotary over the front axle) | 0.07 m ahead of it (empty bed) | 0.06 m ahead of it (engine over the front axle) | 0.06 m ahead of it (engine over the front axle) |
-| Drive | engine 260, top speed 7.5, steering 0.50 | engine 277, top speed 8.1, steering 0.46 | engine 286, top speed 8.6, steering 0.44 | engine 295, top speed 7.8, steering 0.48 | engine 282, top speed 8.3, steering 0.50 | engine 288, top speed 8.1, steering 0.48 |
-| Autopilot lap (Red Mesa, all-terrain) | 44.90 s | 43.52 s | not timed yet | not timed yet | not timed yet | not timed yet |
+| Drive | engine 377, top speed 12, steering 0.50 | engine 402, top speed 13, steering 0.46 | engine 415, top speed 13.8, steering 0.44 | engine 428, top speed 12.5, steering 0.48 | engine 409, top speed 13.3, steering 0.50 | engine 418, top speed 13, steering 0.48 |
+| Stock, tarmac, no turbo: 0–100 / top km/h | 0.90 s / 122 | 0.73 s / 129 | 0.70 s / 135 | 0.72 s / 129 | 0.88 s / 135 | 0.85 s / 128 |
+| Biggest engine, no turbo: top km/h | 149 | 168 | 180 | 159 | 170 | 155 |
+| Autopilot lap (Red Mesa, all-terrain; before the cars were made quicker) | 44.90 s | 43.52 s | not timed yet | not timed yet | not timed yet | not timed yet |
 
 All six cars use the same suspension geometry and rest height, so every tyre fits every car; the Wedge, the Hatch and the Ridge only set their wheels wider. Specs are in `src/data/vehicles.ts`.
 
@@ -159,7 +161,7 @@ All six cars use the same suspension geometry and rest height, so every tyre fit
 
 Parts live in `src/data/parts.ts`, builds and the build sheet in `src/data/build.ts`, liveries in `src/data/paint.ts`. Each part has a trade-off you can measure in the sim:
 
-**Turbo is rationed.** A press of Shift lights one charge: about 2 s of boost once the turbo has spooled, then it bleeds off at the turbo's rate. Holding the key doesn't add more, and a press while a charge burns is ignored. A lap holds three charges, refilled when you complete it at the line (a cut lap doesn't count). On the proving grid, where there is no lap, one charge comes back every 10 s. Rivals get the same three, spread over their lap. The numbers are `turboCharges` in `src/data/parts.ts`. Off boost a stock Buggy cruises at about 80 km/h; a charge takes it to about 140 for a couple of seconds.
+**Turbo is rationed.** A press of Shift lights one charge: about 2 s of boost once the turbo has spooled, then it bleeds off at the turbo's rate. Holding the key doesn't add more, and a press while a charge burns is ignored. A lap holds three charges, refilled when you complete it at the line (a cut lap doesn't count). On the proving grid, where there is no lap, one charge comes back every 10 s. Rivals get the same three, spread over their lap. The numbers are `turboCharges` in `src/data/parts.ts`. Off boost a stock Buggy runs at about 120 km/h; a charge takes it to about 195 for a couple of seconds.
 
 | Slot | What it changes | The trade |
 |---|---|---|
@@ -174,11 +176,15 @@ The stock engine (first block, street cams, first intake) is the identity, so a 
 
 **You can see what's fitted.** Each car's engines are low-poly models (`public/models/engines/<car>.glb`) bolted into its bay, with the turbo's plumbing generated between the parts' ports (`src/vehicle/Plumbing.ts`). The Block, Cams, Intake and Turbo tabs open the hood and move the camera in close, looking down into the bay. A rear-engined car (Safari 02) turns round on the deck to show its lid. Hovering a card tries that part on in the bay without fitting it. The engine idles on its mounts and rocks under throttle. Bays, fit envelopes, mounts and exhaust tips are specified in [`docs/ASSET_CONTRACT.md`](docs/ASSET_CONTRACT.md#engine-bay).
 
-**Picking the lap.** The builder's steps are 01 LAP, 02 CAR, 03 PARTS, 04 RACE. The LAP step's cards are the laps. Each shows its outline from above (with a break where the Moon's rift leaves no road), how the current build fits it against stock, and this car's best lap there. The loaded lap wears the red ring. Hovering a lap scores the build against it on the sheet. Picking one (click, or ← →) remembers it (`rcng.map`) and reloads into that world's paddock under a short dark curtain with the lap's name, then reopens on the LAP step with the same car. A world isn't swapped in place, because its terrain, colliders, race and the HUD's map are all built for one lap; a fresh page builds the next one in under a second. `?map=` still picks a lap for one visit without saving it, and a pick made from such an address keeps the address in step.
+**Picking the mode.** The builder's steps are 01 MODE, 02 LAP, 03 CAR, 04 PARTS, 05 RACE, and a first visit opens on MODE. **Free Range** has every part open, no money and any lap; after a race, ↵ runs the same lap again, so you can work on a setup. **Tournament** is [the cup](#the-cup): lap by lap, buying parts with what you win. The pick is remembered (`rcng.mode`; Tournament until you choose). Each mode keeps its own builds, and switching reloads the paddock as a lap switch does: Tournament goes to the lap the cup is on, Free Range stays where it is.
+
+**Picking the lap.** The LAP step's cards are the laps. Each shows its outline from above (with a break where the Moon's rift leaves no road), how the current build fits it against stock, and this car's best lap there. The loaded lap wears the red ring. Hovering a lap scores the build against it on the sheet. Picking one (click, or ← →) remembers it (`rcng.map`) and reloads into that world's paddock under a short dark curtain with the lap's name, then reopens on the LAP step with the same car. A world isn't swapped in place, because its terrain, colliders, race and the HUD's map are all built for one lap; a fresh page builds the next one in under a second. `?map=` still picks a lap for one visit without saving it, and a pick made from such an address keeps the address in step.
 
 The build sheet's **lap fit** is a heuristic, not a simulation. It weighs each terrain rating by how much of the lap is tarmac, dirt, whoops, sand and mud (`Track.mix()`), relative to the stock build. On Red Mesa, which is a third tarmac, the diesel nets about ±0% and the coilovers about +7%. On a muddier map the ranking would change.
 
 ## The cup
+
+This is the **Tournament** mode. Free Range skips all of it.
 
 Each car is bought, so every race is worth something. Money and the cup's rules live in `src/data/economy.ts`, which is the schema the rest reads.
 
@@ -202,7 +208,7 @@ Places also score cup points (10 · 6 · 4 · 2). After the Moon, the cup's top 
 
 The podium is a Blender set like the start arches (`art/podium/build_podium.py`, `public/models/sets/podium.glb`, 3,084 tris). Markers give each step's deck, the step and tyre colliders, and the confetti spouts.
 
-Every player at the screen has a vault of their own (`p1` to `p4`). Each is paid like anyone, shops at the bench, and races what their vault owns, so a cup compounds for everyone. With more than one player, the slip's hero is the best-placed player's place, with their stamp, and the receipt becomes one line per player: their car, what they were paid, where they stand in the cup, and their credits counting up. A vault belongs to the player, not the seat number. When a player leaves, the seats behind move up with their vaults, cup points and places, and the leaver's record waits in the back seat for whoever joins next. The career is kept in `rcng.cup`. `?free` turns the economy off: every part is open, the old free builds (`rcng.build.<car>`) apply, and races pay nothing.
+Every player at the screen has a vault of their own (`p1` to `p4`). Each is paid like anyone, shops at the bench, and races what their vault owns, so a cup compounds for everyone. With more than one player, the slip's hero is the best-placed player's place, with their stamp, and the receipt becomes one line per player: their car, what they were paid, where they stand in the cup, and their credits counting up. A vault belongs to the player, not the seat number. When a player leaves, the seats behind move up with their vaults, cup points and places, and the leaver's record waits in the back seat for whoever joins next. The career is kept in `rcng.cup`. Free Range turns the economy off: every part is open, its own builds (`rcng.build.<car>`) apply, and races pay nothing. `?free` opens it for one visit without changing the saved mode.
 
 ## The HUD
 
@@ -256,25 +262,25 @@ Folio's car drives all four wheels alike, and nothing limits its pull: in that p
 
 A shift cuts the drive for 0.3 s (into 2H) or 0.5 s (into 4L). The grid, a restart and a new car all start in 2H. Mid-lap respawns keep the mode. The hint never reads the surface alone: in 2H it lights when the driven pair spins while slow, or when the car is slow facing up a climb; in 4L it lights when the car sits on the limiter on ground two tyres could hold. Rivals read the road about 30 m ahead, carry their speed into the soft stuff on 2H, shift once they've slowed into 4L's range, and shift back once firm road lies ahead.
 
-Measured on 600 m strips in the sim (stock Buggy, All-Terrains, full throttle from rest, km/h after 6–8 s, 2026-12-12):
+The stock cars were made quicker on 2026-12-29 (about 45% more force, 60% more speed off boost, 30% on it, 40% more grip and brakes), so that a car with no parts is already lively and parts add to that. Measured on 1.2 km strips in the sim since then (stock Buggy, All-Terrains, full throttle from rest, km/h after 7 s):
 
-| | 2H | 4L | old all-wheel |
-|---|---|---|---|
-| Tarmac | **88** (0–60 in 0.72 s) | 48 (limiter) | 88 (0.69 s) |
-| Dirt | **80** | 48 | 80 |
-| Sand | 38 | **47** | 53 |
-| Mud | 25, still crawling up | **46** | 47 |
-| Mud, Mud-Terrains | **55** | 47 | |
-| Sand, Sand Paddles | **80** | 48 | |
-| Mud, Streets | stuck | **45** | |
-| 25° dirt from rest | rolls back (49 with a 50 km/h run-up) | **46** | 49 |
-| 10° / 18° sand from rest | stuck / rolls back | 37 / **31** | 31 / 23 |
+| | 2H | 4L |
+|---|---|---|
+| Tarmac | **122** (0–60 in 0.47 s) | 62 (limiter) |
+| Dirt | **110** | 62 |
+| Sand | 55 | **61** |
+| Mud | 40 | **60** |
+| Mud, Mud-Terrains | **77** | 62 |
+| Sand, Sand Paddles | **110** | 62 |
+| Mud, Streets | stuck | **59** |
+| 25° dirt from rest | **81** | 61 |
+| 10° / 18° sand from rest | 46 / stuck | **58** / **51** |
 
-Launches stay close to the old all-wheel times: 0–60 in 0.65–0.77 s across the six cars, 0.03–0.15 s slower than before. The front-drive Hatch loses the most (0.77 s against 0.62 s), because weight comes off its driven wheels. A turbo charge is not traction-limited (it stays the burst it was tuned as): 0–120 in 1.32 s against 1.37 s before (charge lit at 1 s). On Red Mesa (sand 448–528 m, mud 529–565 m, the steepest climb 12%), three rivals that shift lapped in 27.9, 28.3 and 28.0 s, against 25.5, 25.2 and 28.6 s with the old physics: about 1.6 s slower on average, mostly in the wash, where 4L tops out below the old 53 km/h. Laps vary ±2 s from run to run as the rivals bump each other. The climb is gentle enough for 2H, so on this lap 4L pays off in the wash and the ford. A steeper map would make the hill call too. Tuning is live under **Drive modes** in the `?debug` panel.
+The figures in this paragraph are from before the cars were made quicker (2026-12-12). Launches stayed close to the old all-wheel times: 0–60 in 0.65–0.77 s across the six cars, 0.03–0.15 s slower than before. The front-drive Hatch loses the most (0.77 s against 0.62 s), because weight comes off its driven wheels. A turbo charge is not traction-limited (it stays the burst it was tuned as): 0–120 in 1.32 s against 1.37 s before (charge lit at 1 s). On Red Mesa (sand 448–528 m, mud 529–565 m, the steepest climb 12%), three rivals that shift lapped in 27.9, 28.3 and 28.0 s, against 25.5, 25.2 and 28.6 s with the old physics: about 1.6 s slower on average, mostly in the wash, where 4L tops out below the old 53 km/h. Laps vary ±2 s from run to run as the rivals bump each other. The climb is gentle enough for 2H, so on this lap 4L pays off in the wash and the ford. A steeper map would make the hill call too. Tuning is live under **Drive modes** in the `?debug` panel.
 
 ## Drift
 
-Folio's tyres (Rapier's ray-cast vehicle, unchanged) keep their full grip past the limit, so a slide never feeds itself. A locked rear wheel only brakes: 70 km/h drops to 27 in half a second, and the car turns no more than 9°. At full lock under power, the fronts run out of grip first and the car pushes wide. `src/data/drift.ts` adds three things, applied in `VehiclePhysics`:
+Folio's tyres (Rapier's ray-cast vehicle, unchanged) keep their full grip past the limit, so a slide never feeds itself. A locked rear wheel only brakes: 70 km/h drops to 27 in half a second, and the car turns no more than 9°. At full lock under power, the fronts run out of grip first and the car pushes wide. `src/data/drift.ts` adds four things, applied in `VehiclePhysics`:
 
 - **Breakaway.** Past 6° of slip, the rear tyres let go, down to 70% of their grip at 20°. Ordinary cornering never gets there, so grip driving is unchanged.
 - **Handbrake.** The brake held with the steering past half, above about 18 km/h, rolls the fronts and drags the rears lightly at half their grip. Below that speed, or braking straight, the brake is a brake.
@@ -282,7 +288,9 @@ Folio's tyres (Rapier's ray-cast vehicle, unchanged) keep their full grip past t
 
 On a rear-driven car in 2H (Buggy, Safari, Wedge, Trail), full throttle takes up to 25% more rear grip in a slide, so the throttle holds it and lifting tightens it. In 4L the throttle doesn't help and the limiter keeps the car slow: a flick barely turns it (10°). The front-drive Hatch and Ridge hold a slide on the steering instead.
 
-Measured on a flat pad (stock Buggy, All-Terrains, 2026-12-12): a 0.3 s flick at 65 km/h on dirt, then 30% steering on full throttle, gives β (the body's angle to its travel) of 44°. It stays over 20° for about a second and comes back by itself (lifting off: 38°, half as long). At full lock under power, cornering is the same as before: β −3°, 68 km/h on tarmac and 62 on dirt. Turning 162° from 65 km/h on dirt takes 2.3 s and 27 m of width on grip. A flick pivots the car in 4–6 m and drives out of it. Hold the handbrake at full lock and the car spins to a stop. Tuning is live under **Drift** in the `?debug` panel.
+- **The catch.** A slide still opening past 30° has its spin damped, fully by 60°. The faster the flick, the more it spun: from about 90 km/h, now an ordinary speed, every car came round to a stop. Now a 0.3 s flick on dirt from 65, 90 or 110 km/h slides all six cars 29–46° and they drive out of it (2026-12-29).
+
+Measured on a flat pad before the cars were made quicker (stock Buggy, All-Terrains, 2026-12-12): a 0.3 s flick at 65 km/h on dirt, then 30% steering on full throttle, gives β (the body's angle to its travel) of 44°. It stays over 20° for about a second and comes back by itself (lifting off: 38°, half as long). At full lock under power, cornering is the same as before: β −3°, 68 km/h on tarmac and 62 on dirt. Turning 162° from 65 km/h on dirt takes 2.3 s and 27 m of width on grip. A flick pivots the car in 4–6 m and drives out of it. Hold the handbrake at full lock and the car spins to a stop. Tuning is live under **Drift** in the `?debug` panel.
 
 ## Car sounds
 
@@ -434,7 +442,7 @@ src/combat     Combat (weapons, rounds, bombs, blasts, damage, wrecks), Combatan
 src/audio      CarAudio (a voice per car, fed once a frame), car.worklet (the engine hum, whine and tyre synth, on the audio thread), hall (the reverb), VoiceSpace (the room and echoes the voices play in; the clips in voice/), Music (the radio: each lap's station; the files in music/)
 src/ui/kit     the dash kit: tokens.css (grid, radii, type, depth), skins (per car, with its pod palette), Sheet (SVG at 1:1), Eye, Tach, Pixels, ModeSwitch, Cells, CountWindow, icons, housings
 src/ui/hud     Hud (assembly), signals (engine → HUD contract), modules (housings, slots, layouts), Pod + podModules, Nav (pace-note route), Console + consoleModules, TrackMap, WorldLayer (tags, lock, marker), messages, layout (1–4 seats), KeyStrip, Gallery (?ui=kit)
-src/ui         Builder (paddock, in the car's skin; its LAP step, QUALITY dock and the shop), ResultSlip (the podium's result: ladder, prizes, vault), CameraPanel (Esc on the road), SeatsPanel (split screen's players), Curtain (the lap switch's), Debug
+src/ui         Builder (paddock, in the car's skin; its MODE and LAP steps, QUALITY dock and the shop), ResultSlip (the podium's result: ladder, prizes, vault), CameraPanel (Esc on the road), SeatsPanel (split screen's players), Curtain (the lap switch's), Debug
 src/data       economy (the cup: vaults, prices, prizes, points, rivals' shopping), vehicles, tires, surfaces, engines, drivetrain (2H / 4L), drift, voices (engine sounds), callouts (kill callouts), reactions (what the voices say, and when), music (each lap's song, the radio's songs and their shapes, the mix), pad (sticks, rumble), parts, arsenal, paint, build — the game's tuning lives here
 art/           refs, palette, Blender build scripts (cars, rig, tyres, engines, arsenal), raw exports, .blend
 ```

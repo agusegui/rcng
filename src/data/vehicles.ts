@@ -74,7 +74,11 @@ export interface VehicleSpec {
         engineForceAmplitude: number
         /** Extra force while a turbo charge burns: ×(1 + boostMultiplier × turbo gain). */
         boostMultiplier: number
-        /** Soft top speed (folio units) off boost, and while a charge burns. Retuned for rationed boost (2026-12-12). */
+        /**
+         * Soft top speed (folio units) off boost, and while a charge burns. The stock car is meant to
+         * be quick by itself (raised with the force, the grip and the brakes on 2026-12-29); parts and
+         * charges multiply from there.
+         */
         topSpeed: number
         topSpeedBoost: number
         brakeAmplitude: number
@@ -143,11 +147,11 @@ export const buggy01: VehicleSpec = {
     },
     drive: {
         steeringAmplitude: 0.5,
-        engineForceAmplitude: 260,
+        engineForceAmplitude: 377,
         boostMultiplier: 1.2,
-        topSpeed: 7.5,
-        topSpeedBoost: 16,
-        brakeAmplitude: 35,
+        topSpeed: 12,
+        topSpeedBoost: 20.8,
+        brakeAmplitude: 48,
         idleBrake: 0.06,
         reverseBrake: 0.4,
         coastDrag: 0.35,
@@ -157,7 +161,7 @@ export const buggy01: VehicleSpec = {
         // Measured from the Buggy 01 turnaround at a 0.42 m tire: wheelbase 2.13 m, track 1.67 m.
         // (Folio's toy car uses x 0.9, z 0.75.) Blender places the wheel arches on these points.
         offset: { x: 1.065, y: 0, z: 0.83 },
-        frictionSlip: 0.9,
+        frictionSlip: 1.26,
         maxSuspensionForce: 150,
         maxSuspensionTravel: 2,
         sideFrictionStiffness: 3,
@@ -214,11 +218,11 @@ export const safari02: VehicleSpec = {
     },
     drive: {
         steeringAmplitude: 0.46,
-        engineForceAmplitude: 277,
+        engineForceAmplitude: 402,
         boostMultiplier: 1.2,
-        topSpeed: 8.1,
-        topSpeedBoost: 17.3,
-        brakeAmplitude: 35,
+        topSpeed: 13,
+        topSpeedBoost: 22.5,
+        brakeAmplitude: 48,
         idleBrake: 0.06,
         reverseBrake: 0.4,
         coastDrag: 0.35,
@@ -227,7 +231,7 @@ export const safari02: VehicleSpec = {
     wheels: {
         // Measured from the Safari 02 turnaround: wheelbase 2.30 m, track 1.60 m.
         offset: { x: 1.15, y: 0, z: 0.8 },
-        frictionSlip: 0.9,
+        frictionSlip: 1.26,
         maxSuspensionForce: 150,
         maxSuspensionTravel: 2,
         sideFrictionStiffness: 3,
@@ -273,11 +277,11 @@ export const wedge03: VehicleSpec = {
     },
     drive: {
         steeringAmplitude: 0.44,
-        engineForceAmplitude: 286,
+        engineForceAmplitude: 415,
         boostMultiplier: 1.2,
-        topSpeed: 8.6,
-        topSpeedBoost: 18.3,
-        brakeAmplitude: 35,
+        topSpeed: 13.8,
+        topSpeedBoost: 23.8,
+        brakeAmplitude: 48,
         idleBrake: 0.06,
         reverseBrake: 0.4,
         coastDrag: 0.35,
@@ -286,7 +290,7 @@ export const wedge03: VehicleSpec = {
     wheels: {
         // Measured from the Wedge 03 turnaround: wheelbase 2.25 m, track 1.78 m.
         offset: { x: 1.125, y: 0, z: 0.89 },
-        frictionSlip: 0.9,
+        frictionSlip: 1.26,
         maxSuspensionForce: 150,
         maxSuspensionTravel: 2,
         sideFrictionStiffness: 3,
@@ -326,11 +330,11 @@ export const trail04: VehicleSpec = {
     },
     drive: {
         steeringAmplitude: 0.48,
-        engineForceAmplitude: 295,
+        engineForceAmplitude: 428,
         boostMultiplier: 1.2,
-        topSpeed: 7.8,
-        topSpeedBoost: 16.6,
-        brakeAmplitude: 35,
+        topSpeed: 12.5,
+        topSpeedBoost: 21.6,
+        brakeAmplitude: 48,
         idleBrake: 0.06,
         reverseBrake: 0.4,
         coastDrag: 0.35,
@@ -339,7 +343,7 @@ export const trail04: VehicleSpec = {
     wheels: {
         // Measured from the Trail 04 turnaround: wheelbase 2.30 m, track 1.60 m (Safari 02's hard points).
         offset: { x: 1.15, y: 0, z: 0.8 },
-        frictionSlip: 0.95,
+        frictionSlip: 1.32,
         maxSuspensionForce: 150,
         maxSuspensionTravel: 2,
         sideFrictionStiffness: 3,
@@ -391,11 +395,11 @@ export const hatch05: VehicleSpec = {
     },
     drive: {
         steeringAmplitude: 0.5,
-        engineForceAmplitude: 282,
+        engineForceAmplitude: 409,
         boostMultiplier: 1.2,
-        topSpeed: 8.3,
-        topSpeedBoost: 17.7,
-        brakeAmplitude: 35,
+        topSpeed: 13.3,
+        topSpeedBoost: 23,
+        brakeAmplitude: 48,
         idleBrake: 0.06,
         reverseBrake: 0.4,
         coastDrag: 0.35,
@@ -404,7 +408,7 @@ export const hatch05: VehicleSpec = {
     wheels: {
         // Wheelbase 2.42 m (a real hatch's; the concept's tyres are drawn ~8 % small), track 1.70 m.
         offset: { x: 1.21, y: 0, z: 0.85 },
-        frictionSlip: 0.92,
+        frictionSlip: 1.28,
         maxSuspensionForce: 150,
         maxSuspensionTravel: 2,
         sideFrictionStiffness: 3,
@@ -461,11 +465,11 @@ export const ridge06: VehicleSpec = {
     },
     drive: {
         steeringAmplitude: 0.48,
-        engineForceAmplitude: 288,
+        engineForceAmplitude: 418,
         boostMultiplier: 1.2,
-        topSpeed: 8.1,
-        topSpeedBoost: 17.2,
-        brakeAmplitude: 35,
+        topSpeed: 13,
+        topSpeedBoost: 22.4,
+        brakeAmplitude: 48,
         idleBrake: 0.06,
         reverseBrake: 0.4,
         coastDrag: 0.35,
@@ -474,7 +478,7 @@ export const ridge06: VehicleSpec = {
     wheels: {
         // Wheelbase 2.66 m (a real compact crossover's), track 1.70 m (the Hatch's).
         offset: { x: 1.33, y: 0, z: 0.85 },
-        frictionSlip: 0.94,
+        frictionSlip: 1.31,
         maxSuspensionForce: 150,
         maxSuspensionTravel: 2,
         sideFrictionStiffness: 3,

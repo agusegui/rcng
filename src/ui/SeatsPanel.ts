@@ -21,7 +21,7 @@ export interface SeatInfo {
     lost: boolean
     /** At the bench: the builder and the deck are theirs. */
     bench: boolean
-    /** Their vault's credits (null: ?free, nothing to spend). */
+    /** Their vault's credits (null: Free Range, nothing to spend). */
     credits: number | null
 }
 

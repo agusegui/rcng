@@ -386,6 +386,35 @@
     padding: 6px;
 }
 
+/* Tournament's card: the cup's laps in order, the raced ones faint */
+.bd-cards[data-category='mode'] .bd-box.is-lap {
+    display: flex;
+}
+
+.bd-box.is-lap > span {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.bd-box.is-lap > .is-raced {
+    opacity: 0.3;
+}
+
+/* Free Range's: some of what's open */
+.bd-box.is-many {
+    display: flex;
+}
+
+.bd-box.is-many img {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+/* Two cards to choose between: room for their words */
+.bd-cards[data-category='mode'] .bd-card {
+    flex-basis: 180px;
+}
+
 .bd-lap-road,
 .bd-lap-line {
     fill: none;
