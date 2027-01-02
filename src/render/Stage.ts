@@ -332,6 +332,35 @@ export class Stage implements CycleHost {
         this.camera.updateProjectionMatrix()
     }
 
+    /**
+     * Draw everything once, out of sight: what's behind the camera and what's still hidden (flames, a
+     * flash). A material's shader is compiled when it's first drawn, 0.2–0.3 s each on a browser's first
+     * visit, so left alone they'd stop the game in the middle of a lap.
+     */
+    warm(): void {
+        const undo: (() => void)[] = []
+        const lights = new Set<THREE.Object3D>()
+        this.scene.traverse((object) => {
+            if (object instanceof THREE.Light) for (let at: THREE.Object3D | null = object; at; at = at.parent) lights.add(at)
+        })
+        this.scene.traverse((object) => {
+            if (object.frustumCulled) {
+                object.frustumCulled = false
+                undo.push(() => (object.frustumCulled = true))
+            }
+            // Not what a light hangs from: another set of lights is another set of shaders
+            if (!object.visible && !lights.has(object)) {
+                object.visible = true
+                undo.push(() => (object.visible = false))
+            }
+        })
+        const canvas = this.renderer.domElement
+        canvas.style.visibility = 'hidden'
+        this.render()
+        for (const step of undo) step()
+        requestAnimationFrame(() => requestAnimationFrame(() => (canvas.style.visibility = '')))
+    }
+
     render(): void {
         this.cycle?.update()
         if (this.views) return this.renderViews(this.views)

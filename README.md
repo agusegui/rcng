@@ -400,7 +400,7 @@ The parts, in ms per MP: the lamps, while lit, about 0.3; ground and trails 0.19
 
 Timed like the table above, with the race paused, at 34 MP. Ultra's extra cost is all contact shadows; the 4K sun shadow costs nothing measurable here. The shadow's edge is as soft on every tier: a bigger map keeps smaller shapes in it. The cards' meters are these costs times the pixels each tier draws on your screen, and the sheet shows the frame rate while QUALITY is open. A canvas is never drawn wider or taller than 8192 px, the largest texture every GPU takes.
 
-**Auto** is the default. It starts at High (or where it last settled) and steps down a tier when most frames take longer than 27 ms (about 30 fps or less) for 4 s running; the pod says so. A single hitch never moves it. It never steps up by itself and never picks Ultra: picking Auto again starts it over from High.
+**Auto** is the default. It starts at High (or where it last settled), drawn at 4K (8.3 MP) at most. When most frames take longer than 21 ms for 2 s it draws fewer pixels, 5.5 MP and then 3.7, with every effect kept. Only then does it step down a tier, when most frames take longer than 27 ms (about 30 fps or less) for 4 s running; the pod says so. It acts early because under 30 fps the game's own clock slows, so a heavy stretch plays in slow motion. A single hitch never moves it. It never steps up by itself and never picks Ultra: picking Auto again starts it over from High.
 
 The day cycle, the tyre marks and the shore waves follow ideas from [folio-2025](https://github.com/brunosimon/folio-2025) (credited in `THIRD_PARTY_NOTICES.md`); the code is our own.
 

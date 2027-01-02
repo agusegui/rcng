@@ -8,9 +8,13 @@
 //   HIGH    the screen's own pixels (up to 2×), focus blur in the isometric view and the paddock,
 //           every car's headlights
 //   ULTRA   HIGH with contact shadows (GTAO) and a 4096 shadow map: where heavier work lands first
-//   AUTO    starts where it last settled (HIGH the first time) and steps down a tier when most
-//           frames take over 27 ms (30 fps or less) for 4 s running. It never steps up by itself:
-//           picking AUTO again starts it over from HIGH
+//   AUTO    starts where it last settled (HIGH the first time), HIGH drawn at 4K at most. When most
+//           frames take over 21 ms for 2 s it draws fewer pixels, every effect kept; with no pixels
+//           left to give, and frames over 27 ms (30 fps or less) for 4 s, it steps down a tier. It
+//           never steps up by itself: picking AUTO again starts it over from HIGH
+//
+// Why Auto minds 21 ms: under 30 fps the clock itself slows (Ticker.maxDelta), so a heavy stretch of
+// road plays in slow motion. At 5K, HIGH's 14.7 MP did that on an M4 in parts of a lap.
 //
 // The pick is remembered (rcng.quality, and Auto's tier in rcng.quality.auto); ?quality=low (…)
 // picks one for a visit without saving it.
@@ -129,10 +133,15 @@ const autoTier = (): QualityId => {
     return isTier(tier) && tierOrder.indexOf(tier) <= tierOrder.indexOf(AUTO_TOP) ? tier : AUTO_TOP
 }
 
+/** The most pixels Auto draws at HIGH (millions): 4K, then what it gives up before any effect goes. */
+const AUTO_PIXELS = [8.3, 5.5, 3.7]
+/** A tier as Auto draws it, `pixels` at most. */
+const autoDraw = (id: QualityId, pixels = AUTO_PIXELS[0]): QualityTier => (tiers[id].pixels === null ? { ...tiers[id], pixels } : tiers[id])
+
 /** What's picked (`mode`) and what's drawn (`tier`: Auto's current one, or the pick). Read anywhere. */
 export const quality: { mode: QualityMode; tier: QualityTier } = {
     mode: startMode,
-    tier: tiers[startMode === 'auto' ? autoTier() : startMode],
+    tier: startMode === 'auto' ? autoDraw(autoTier()) : tiers[startMode],
 }
 
 /**
@@ -142,7 +151,7 @@ export const quality: { mode: QualityMode; tier: QualityTier } = {
 export function pickQuality(mode: QualityMode): QualityTier {
     quality.mode = mode
     if (mode === 'auto') store(AUTO_KEY, AUTO_TOP)
-    quality.tier = tiers[mode === 'auto' ? AUTO_TOP : mode]
+    quality.tier = mode === 'auto' ? autoDraw(AUTO_TOP) : tiers[mode]
     if (!isMode(param)) store(MODE_KEY, mode)
     return quality.tier
 }
@@ -170,13 +179,14 @@ export function tierPixels(tier: QualityTier): number {
     return (width * ratio * height * ratio) / 1e6
 }
 
-/** A frame this long or longer is a slow one (on a 60 Hz or 120 Hz screen: 30 fps or less). */
-const SLOW_MS = 27
-/** Frames are judged in windows this long; two slow ones in a row step down. */
-const WINDOW_MS = 2000
+/** Frames longer than this cost Auto sharpness (on a 60 Hz or 120 Hz screen: 45 fps or less), and longer than this a tier (30 fps or less). */
+const SLOW_MS = 21
+const HEAVY_MS = 27
+/** Frames are judged in windows this long: two slow ones in a row for fewer pixels, four heavy ones for a tier. */
+const WINDOW_MS = 1000
 
 /**
- * Auto: watches the frame rate and steps down a tier when it stays low. Frames are timed from one
+ * Auto: watches the frame rate, and draws fewer pixels, then a tier down, when it stays low. Frames are timed from one
  * call to the next (the renderer's loop). A window whose median frame is slow counts against the
  * tier, a fast one clears the count: one hitch (a shader compiling) never moves the median, a
  * machine drawing 3 frames a second still does. After any change it waits before judging.
@@ -188,16 +198,18 @@ export class AutoQuality {
     private last = 0
     private span = 0
     private slow = 0
+    private heavy = 0
     private quietUntil = 0
 
-    constructor(private readonly onStep: (tier: QualityTier) => void) {}
+    /** `onStep`: what to draw now, and whether that's another tier (not just fewer pixels). */
+    constructor(private readonly onStep: (tier: QualityTier, stepped: boolean) => void) {}
 
     /** Give the next few seconds a pass (a tier change, a lap loading, the tent opening). */
     settle(ms = 3000): void {
         this.quietUntil = Math.max(this.quietUntil, performance.now() + ms)
         this.frames.length = 0
         this.span = 0
-        this.slow = 0
+        this.slow = this.heavy = 0
     }
 
     /** Once a frame. */
@@ -216,12 +228,21 @@ export class AutoQuality {
         this.frames.length = 0
         this.span = 0
         this.slow = median > SLOW_MS ? this.slow + 1 : 0
+        this.heavy = median > HEAVY_MS ? this.heavy + 1 : 0
         const at = tierOrder.indexOf(quality.tier.id)
-        if (this.slow >= 2 && at > 0) {
-            quality.tier = tiers[tierOrder[at - 1]]
+        // Pixels first: the next budget that's really fewer than this screen gets now
+        const drawn = tierPixels(quality.tier)
+        const fewer = tiers[quality.tier.id].pixels === null ? AUTO_PIXELS.find((pixels) => pixels < drawn * 0.95) : undefined
+        if (fewer !== undefined) {
+            if (this.slow < 2) return
+            quality.tier = autoDraw(quality.tier.id, fewer)
+            this.settle(1500)
+            this.onStep(quality.tier, false)
+        } else if (this.heavy >= 4 && at > 0) {
+            quality.tier = autoDraw(tierOrder[at - 1])
             store(AUTO_KEY, quality.tier.id)
             this.settle()
-            this.onStep(quality.tier)
+            this.onStep(quality.tier, true)
         }
     }
 }

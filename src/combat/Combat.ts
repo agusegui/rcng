@@ -202,7 +202,7 @@ export class Combat {
             c.retired = false
             if (c.vehicle) c.vehicle.disabled = false
             c.paint?.color.setScalar(1)
-            if (c.visual) c.visual.root.visible = true
+            c.visual?.blink(true)
         }
     }
 
@@ -264,7 +264,7 @@ export class Combat {
             c.arms?.aim(c.gun.yaw)
             c.arms?.spin(c.gun.spin * dt * 48)
             c.arms?.update(dt)
-            c.visual.root.visible = c.shield <= 0 || (this.clock * 9) % 1 < 0.62
+            c.visual.blink(c.shield <= 0 || (this.clock * 9) % 1 < 0.62)
         }
     }
 

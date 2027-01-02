@@ -437,11 +437,11 @@ async function start() {
         const preview = lapPreview(def)
         return { ...preview, mix: Object.fromEntries(Object.entries(preview.mix).filter(([kind]) => terrains.includes(kind as Terrain))) }
     })
-    /** Quality's Auto: a tier down when the frame rate stays low, said on the pod. */
-    const autoQuality = new AutoQuality((tier) => {
+    /** Quality's Auto: fewer pixels when the frame rate stays low, then a tier down, which the pod says. */
+    const autoQuality = new AutoQuality((tier, stepped) => {
         stage.setQuality(tier)
         builder.refreshQuality()
-        hud.notice(`AUTO QUALITY: ${tier.name.toUpperCase()}`, 4)
+        if (stepped) hud.notice(`AUTO QUALITY: ${tier.name.toUpperCase()}`, 4)
     })
     autoQuality.settle(6000) // the first frames compile the world's shaders
     const builder = new Builder(app, {
@@ -1806,12 +1806,16 @@ async function start() {
         if (mode !== 'drive') return
         hud.update(ticker.delta, ticker.elapsed, ticker.scale, camera.theta)
     })
+    /** The first frame draws everything there is, so no shader is left to compile in a race. */
+    let cold = true
     ticker.on(Phase.render, () => {
         autoQuality.frame(performance.now())
         world?.track.marks?.flush(stage.renderer)
         world?.dust?.update(ticker.delta, stage.camera)
         refreshViews()
-        stage.render()
+        if (cold) stage.warm()
+        else stage.render()
+        cold = false
     })
 
     await stage.renderer.setAnimationLoop((time) => ticker.update(time))

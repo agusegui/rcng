@@ -56,7 +56,7 @@ export class CarLamps implements Lamp {
     readonly position = new THREE.Vector3()
     readonly direction = new THREE.Vector3()
     strength = 0
-    private readonly group = new THREE.Group()
+    readonly group = new THREE.Group()
     private readonly light = new THREE.SpotLight('#f3f2ff', 0, 48, 0.6, 0.65, 1.5)
     private readonly beam: THREE.Mesh
     /** How visible the beam is: the dust at the car, and a little for clear night air. */

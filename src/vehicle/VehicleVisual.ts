@@ -67,6 +67,23 @@ export class VehicleVisual {
     private readonly wake: TurboWake | null
     /** With the day cycle: headlights, lenses and a beam (every car), on as the light goes. */
     private readonly lamps: CarLamps | null = null
+    /** What a blink has hidden (`blink`). */
+    private hidden: THREE.Object3D[] = []
+
+    /**
+     * Show or hide the car for a blink, its lamps left on. Hiding `root` would take its headlight out of
+     * the scene's lights, and every change of those rebuilds every lit material (50–70 ms): a car coming
+     * back from a wreck at night, blinking nine times a second, held the whole game at 15 fps.
+     */
+    blink(shown: boolean): void {
+        if (shown) {
+            for (const part of this.hidden) part.visible = true
+            this.hidden.length = 0
+        } else if (!this.hidden.length) {
+            this.hidden = this.root.children.filter((part) => part.visible && part !== this.lamps?.group)
+            for (const part of this.hidden) part.visible = false
+        }
+    }
 
     /** `wake`: vortex trails behind it while boosted; `player`: a driver's own car (both the player's). */
     constructor(scene: THREE.Scene, private readonly vehicle: VehiclePhysics, options: { wake?: boolean; player?: boolean } = {}) {
