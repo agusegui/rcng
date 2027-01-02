@@ -188,7 +188,7 @@ This is the **Tournament** mode. Free Range skips all of it.
 
 Each car is bought, so every race is worth something. Money and the cup's rules live in `src/data/economy.ts`, which is the schema the rest reads.
 
-**The cup is three rounds:** Red Mesa, then Mars, then the Moon, one race each. Every racer, rivals included, starts with a vault of 2,500 cr. After a race each racer is paid on their own:
+**The cup is four rounds:** the Desk, then Red Mesa, Mars and the Moon, one race each. Every racer, rivals included, starts with a vault of 2,500 cr. After a race each racer is paid on their own:
 
 | Prize | Credits |
 |---|---|
@@ -435,7 +435,7 @@ src/physics    Rapier world + surfaces, VehiclePhysics (folio PhysicsVehicle por
 src/vehicle    Player (input → controls), rigCar (a split-screen guest's car, whole from its build), VehicleVisual (+ hood), CarLamps (headlights), SuspensionRig, PartsVisual (engine + turbo in the bay), Plumbing (headers, pipes, tips), fitCheck (dev), Livery (runtime repaint), asset loading, placeholders
 src/world      World (map engine entry), Tent (the paddock), sets (each lap's start arch and paddock, from its set kit), Podium (the cup's podium and its confetti), Dust (puffs, spray, foam and the haze they leave), noise, TestTrack (?map=proving)
 src/world/map  types (MapDef), Track, Terrain, Scenery; the look: groundLook + groundNoise (terrain detail, wet banks), trail, relief, TrackMarks (tyre marks), waterLook
-src/world/maps index (the lap registry), laps (each lap's outline, length and mix for the garage, without building it), redMesa — the first lap, mars — Mars Crater Run, moon — Moon Rift Run
+src/world/maps index (the lap registry), laps (each lap's outline, length and mix for the garage, without building it), desk — The Desk, the first lap (built by src/world/desk), redMesa — Red Mesa Loop, mars — Mars Crater Run, moon — Moon Rift Run
 src/race       Race — the start, the clock, the flag; LapRun — one player's laps, gates, sectors and best lap; Standings — every car's progress, the running order, time gaps, lap times; Tally — the race's wrecks, first blood and fastest lap for the purse; RaceCalls — the lap announcer and the running order's calls; PaceNotes — the lap as rally calls
 src/render     Stage (WebGPU renderer, lights, shadows, sky), FollowCamera (isometric, chase, showroom, shake), cameraViews (the road views' settings), Look (post), quality (the tiers and Auto), DayCycle (day and night), air (lamps and dust, shared), soft (soft particle edges)
 src/combat     Combat (weapons, rounds, bombs, blasts, damage, wrecks), Combatant, ArmsVisual (the arsenal on a car), Rivals (AI cars), Fx (tracers, smoke, sparks, folio fireballs), Sfx (WebAudio, and the voices' lines), Announcer (kill callouts), Reactions (the fight's moments for the voices)

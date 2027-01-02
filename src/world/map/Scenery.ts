@@ -169,6 +169,12 @@ export class Scenery {
         arch: SetPiece | null = null,
     ) {
         this.group.name = 'scenery'
+        // On a desk, everything standing there is the desk's own (src/world/desk)
+        if (def.desk) {
+            this.kitReady = Promise.resolve()
+            if (arch) this.addStartArch(arch)
+            return
+        }
         const random = mulberry32(def.seed + 999)
         this.addRocks(random)
         const kit = TRAIL ? (def.scenery.trailKit ?? def.scenery.kit) : def.scenery.kit

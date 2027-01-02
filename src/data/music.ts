@@ -36,6 +36,8 @@ export const music = {
         redMesa: { track: 'dust-and-dynamite', meme: 'la-concha-de-tu-madrea', label: 'Red Mesa' },
         mars: { track: 'martian-shuffle', label: 'Mars' },
         moon: { track: 'siren-in-the-void', label: 'Moon' },
+        // No song of its own yet: the first lap's
+        desk: { track: 'dust-and-dynamite', label: 'The Desk' },
     } satisfies Record<string, LapMusic> as Record<string, LapMusic>,
     /** The radio's songs, in card order (the laps'). A meme song is a card only in meme mode. */
     radio: ['dust-and-dynamite', 'martian-shuffle', 'siren-in-the-void'],

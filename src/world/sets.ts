@@ -38,6 +38,8 @@ export interface SetMarker {
 export interface SetPiece {
     meshes: Record<MeshRole, THREE.BufferGeometry | null>
     markers: SetMarker[]
+    /** What `solid` is drawn with, if not plain vertex colours (the desk's finishes). */
+    material?: THREE.Material
 }
 
 export type SetKit = Map<string, SetPiece>
@@ -132,7 +134,7 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
 export function pieceMeshes(piece: SetPiece, name: string, glow: number): THREE.Mesh[] {
     const out: THREE.Mesh[] = []
     const { solid, cloth, glow: lamps } = piece.meshes
-    if (solid) out.push(mesh(`${name}:solid`, solid, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), true))
+    if (solid) out.push(mesh(`${name}:solid`, solid, piece.material ?? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), true))
     if (cloth) out.push(mesh(`${name}:cloth`, cloth, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }), true))
     if (lamps) {
         const material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.5 })

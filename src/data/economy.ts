@@ -2,7 +2,7 @@
 //
 //   vault ─► the paddock (buy, fit, sell back) ─► the race ─► the purse + bonuses ─► vault ─► …
 //
-// - A cup is the three laps in order (Red Mesa → Mars → Moon). Each race pays everyone who ran it:
+// - A cup is the four laps in order (The Desk → Red Mesa → Mars → Moon). Each race pays everyone who ran it:
 //   a purse by place, so last still buys something, plus bonuses for what they did (wrecks, first
 //   blood, the fastest lap, a clean race). Places score cup points; after the Moon the cup's top
 //   three are paid a cup bonus and the next cup starts. Money and parts carry on, cup after cup.
@@ -76,7 +76,7 @@ export const economy = {
 } as const
 
 /** The cup's laps, in order (MapDef ids). */
-export const cupLaps = ['redMesa', 'mars', 'moon'] as const
+export const cupLaps = ['desk', 'redMesa', 'mars', 'moon'] as const
 
 // ------------------------------------------------------------------ parts
 

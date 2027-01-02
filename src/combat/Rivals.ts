@@ -220,7 +220,9 @@ export class Rival {
             const inside = (sample.distance - span.from + track.length) % track.length < (span.to - span.from + track.length) % track.length
             return ahead < 45 || inside
         })
-        if (kicker) this.laneTarget = 0
+        // So is a deck hardly wider than two cars, with nothing beside it (the desk's steel rule)
+        const narrow = [0, 12, 24].some((ahead) => track.samples[(hit.index + Math.round(ahead / track.spacing)) % track.samples.length].width < 8)
+        if (kicker || narrow) this.laneTarget = 0
         // Nature standing in the trail (?trail islands): pass it on the roomier side
         let avoiding = false
         for (const island of track.islands) {
@@ -234,7 +236,7 @@ export class Rival {
             this.laneTarget = left + edge >= edge - right ? Math.max(-edge, left) : Math.min(edge, right)
             avoiding = true
         }
-        this.lane += (this.laneTarget - this.lane) * Math.min(1, dt * (kicker || avoiding ? 2.5 : 0.6))
+        this.lane += (this.laneTarget - this.lane) * Math.min(1, dt * (kicker || narrow || avoiding ? 2.5 : 0.6))
 
         const speed = v.speed
         const look = clamp(6 + speed * 0.5, 6, 24)
@@ -307,9 +309,9 @@ export class Rival {
 
         // Lost: far off the road, or down a hole under it (a rift it failed to jump), which no
         // amount of driving at the road above will get it out of
-        const sunk = v.position.y < sample.position.y - 4
+        const sunk = v.position.y < sample.position.y - track.sunk
         this.lost = Math.abs(hit.lateral) > sample.width / 2 + 12 || sunk ? this.lost + dt : 0
-        if (this.stuckCount >= 3 || this.flipped > 3.5 || this.lost > (sunk ? 2.5 : 6) || v.position.y < -20) this.recover(track)
+        if (this.stuckCount >= 3 || this.flipped > 3.5 || this.lost > (sunk ? 2.5 : 6)) this.recover(track)
     }
 
     /**
@@ -399,6 +401,8 @@ export class Rivals {
         private readonly combat: Combat,
         private readonly track: Track | null,
         airGravity = 1,
+        /** A fall below the track's floor wrecks the car (MapDef.deadly). */
+        private readonly deadly = false,
     ) {
         this.flight = track?.flightSpeeds(airGravity) ?? []
     }
@@ -497,7 +501,7 @@ export class Rivals {
     updatePost(ticker: Ticker): void {
         for (const rival of this.list) {
             rival.vehicle.updatePostPhysics(ticker)
-            if (rival.vehicle.position.y < -20) rival.recover(this.track)
+            if (rival.vehicle.position.y < (this.track?.floor ?? -20) && !(this.deadly && this.combat.fall(rival.combatant))) rival.recover(this.track)
         }
     }
 

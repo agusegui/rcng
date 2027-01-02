@@ -4,6 +4,7 @@
 // can be tweaked and reloaded instantly. The same shape could later be filled from
 // Blender `ref*` empties or a path drawn in Paper.
 
+import type { DeskDef } from '../desk/types'
 import type { SurfaceId } from '../../data/surfaces'
 
 /** A control point of the closed centre line. Attributes carry forward until changed. */
@@ -64,6 +65,18 @@ export interface SectorDef {
 }
 
 export interface TrackDef {
+    /**
+     * The lap laid over things that are already there (The Desk): no road is drawn, only its two edges
+     * as strips of tape this colour, and its relief, trails and kerbs stay off.
+     */
+    tape?: string
+    /**
+     * Exact heights along the lap, in place of the control points' `y`: straight runs between entries
+     * (metres past a control point), so a ramp is a flat board and a book's cover is level.
+     */
+    profile?: { point: number; offset: number; y: number }[]
+    /** A car this far (m) under the road has come off it. Default 4. */
+    sunk?: number
     points: TrackPoint[]
     /** Metres after point 0 where the start/finish line sits. */
     startOffset: number
@@ -188,13 +201,23 @@ export interface TerrainDef {
     /** Off-road ground cover. */
     ground: { base: SurfaceId; patches: SurfaceId; patchAmount: number }
     palette?: Partial<Record<TerrainColor, string>>
+    /** No ground at all, neither drawn nor solid: the lap brings its own (MapDef.desk). */
+    none?: boolean
 }
 
 export interface EnvironmentDef {
+    /** In a room: no stars, moon or sun disc on the sky, a darker night for its lamps to light, and this much reflected from the room (World's environment map) by day. */
+    indoor?: { reflection: number }
     skyTop: string
     skyHorizon: string
     fog: { color: string; near: number; far: number }
-    sun: { color: string; intensity: number; direction: [number, number, number] }
+    sun: {
+        color: string
+        intensity: number
+        direction: [number, number, number]
+        /** How far off the light stands (m, default 40): taller things than that need more to cast whole shadows. */
+        distance?: number
+    }
     hemisphere: { sky: string; ground: string; intensity: number }
     /** Flat discs on the sky dome (a far sun, moons), by direction from the ground. */
     bodies?: { direction: [number, number, number]; size: number; color: string }[]
@@ -253,6 +276,10 @@ export interface MapDef {
     sets?: SetsDef
     /** Gravity scale on a car with no wheel on the ground: < 1 floats the jumps (low-g worlds). */
     airGravity?: number
+    /** The lap stands on a desk (src/world/desk): its top and the things on it, in place of terrain and scenery. */
+    desk?: DeskDef
+    /** Below `floor`, the car is wrecked before it goes back (the edge of a desk), not just put back. */
+    deadly?: boolean
     /** A car below this height is out (a crater bowl, a canyon floor) and goes back on the road. Default −20. */
     floor?: number
 }
@@ -264,6 +291,12 @@ export interface PaddockDef {
     side: -1 | 1
     /** From the road edge to the tent's centre (m). */
     offset: number
+    /** The ground it stands on, where that isn't the road's height (m). */
+    y?: number
+    /** Turned from facing the road (°). */
+    turn?: number
+    /** The garage's view of the car, where the lap has a better one: how far down it looks (°) and from how far (m). */
+    view?: { pitch: number; distance: number }
 }
 
 export interface SetsDef {

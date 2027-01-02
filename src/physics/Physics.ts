@@ -22,12 +22,14 @@ export interface FixedBoxOptions {
  * the default (every bit), so they meet everything. Dropped bombs only meet static ground:
  * cars drive through them (the bomb decides when it goes off) and wheel rays skip them.
  */
-export const GROUP = { static: 0x0001, car: 0x0002, bomb: 0x0004 } as const
+export const GROUP = { static: 0x0001, car: 0x0002, bomb: 0x0004, loose: 0x0008 } as const
 export const interactionGroups = (membership: number, filter: number) => ((membership << 16) | filter) >>> 0
 export const CAR_GROUPS = interactionGroups(GROUP.car, 0xffff)
 export const BOMB_GROUPS = interactionGroups(GROUP.bomb, GROUP.static)
-/** Wheel suspension rays: anything but bombs. */
-export const WHEEL_RAY_GROUPS = interactionGroups(GROUP.car, 0xffff & ~GROUP.bomb)
+/** Light things a car shoves aside (The Desk's crumpled paper): solid to all but bombs, and no ground to a wheel. */
+export const LOOSE_GROUPS = interactionGroups(GROUP.loose, 0xffff & ~GROUP.bomb)
+/** Wheel suspension rays: anything but bombs and loose things. */
+export const WHEEL_RAY_GROUPS = interactionGroups(GROUP.car, 0xffff & ~(GROUP.bomb | GROUP.loose))
 /** Ground probes: static colliders only (no cars, no bombs). */
 const GROUND_RAY_GROUPS = interactionGroups(0xffff, GROUP.static)
 

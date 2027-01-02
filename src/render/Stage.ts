@@ -52,6 +52,8 @@ export class Stage implements CycleHost {
     private viewExtra = 0
     /** Direction from the car to the sun (shadow frustum follows the car). */
     private readonly sunOffset = new THREE.Vector3(12, 24, 8)
+    /** How far off the sun's shadow camera stands (EnvironmentDef.sun.distance). */
+    private sunDistance = 40
     /** What the view follows: the look's focus (the sun's shadow box may lean ahead of it). */
     private readonly focus = new THREE.Vector3()
     private sky: THREE.Mesh | null = null
@@ -129,12 +131,15 @@ export class Stage implements CycleHost {
         document.body.style.background = environment.fog.color
 
         this.camera.far = 1400
+        // Indoors, paper lies on paper: a farther near plane keeps the depth buffer fine enough for it
+        if (environment.indoor) this.camera.near = 0.35
         this.camera.updateProjectionMatrix()
 
         this.sun.color.set(environment.sun.color)
         this.sun.intensity = environment.sun.intensity
-        this.sunOffset.fromArray(environment.sun.direction).normalize().multiplyScalar(40)
-        this.sun.shadow.camera.far = 90
+        this.sunDistance = environment.sun.distance ?? 40
+        this.sunOffset.fromArray(environment.sun.direction).normalize().multiplyScalar(this.sunDistance)
+        this.sun.shadow.camera.far = this.sunDistance + 50
         this.sun.shadow.camera.updateProjectionMatrix()
         this.hemisphere.color.set(environment.hemisphere.sky)
         this.hemisphere.groundColor.set(environment.hemisphere.ground)
@@ -205,7 +210,7 @@ export class Stage implements CycleHost {
 
     /** Where the sun (or the moon) shines from. */
     setSunDirection(direction: THREE.Vector3): void {
-        this.sunOffset.copy(direction).normalize().multiplyScalar(40)
+        this.sunOffset.copy(direction).normalize().multiplyScalar(this.sunDistance)
     }
 
     /**

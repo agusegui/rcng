@@ -795,6 +795,18 @@ export class Combat {
         if (target.hull <= 0) this.wreck(target, by && by !== target ? by : target.lastHitBy)
     }
 
+    /**
+     * Off the edge of the world (MapDef.deadly): the car is wrecked, credited to whoever hit it last,
+     * and comes back like any wreck. True while it's out; false where wrecks don't count (home after
+     * the flag), so the caller just puts it back.
+     */
+    fall(c: Combatant): boolean {
+        if (!c.alive) return true
+        if (c.retired) return false
+        this.wreck(c, c.lastHitBy)
+        return true
+    }
+
     private wreck(c: Combatant, by: Combatant | null): void {
         c.wrecked = WRECK_TIME
         c.hull = 0

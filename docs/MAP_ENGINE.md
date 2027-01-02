@@ -1,6 +1,6 @@
 # Map engine
 
-A map is **data** (`MapDef` in `src/world/map/types.ts`). `World` turns it into a playable lap: road, terrain, props, physics, sky and race gates. There are three maps, listed by id in `src/world/maps/index.ts`: **Red Mesa Loop** (`redMesa`, the default), **Mars Crater Run** (`mars`) and **Moon Rift Run** (`moon`). The player picks one on the garage's LAP step, which remembers it as `rcng.map`; `?map=<id>` picks one for a visit without saving it.
+A map is **data** (`MapDef` in `src/world/map/types.ts`). `World` turns it into a playable lap: road, terrain, props, physics, sky and race gates. There are four maps, listed by id in `src/world/maps/index.ts`: **The Desk** (`desk`, the first lap and the default), **Red Mesa Loop** (`redMesa`), **Mars Crater Run** (`mars`) and **Moon Rift Run** (`moon`). The player picks one on the garage's LAP step, which remembers it as `rcng.map`; `?map=<id>` picks one for a visit without saving it.
 
 - **Lap previews** (`src/world/maps/laps.ts`): the garage draws every lap's card from its `MapDef` without building the world. `sampleTrack(def)` (the pure half of `Track`: centre line, widths, banking, surfaces, whoops) gives the outline and length, and `trackMix(samples)` gives the same mix the loaded lap's `Track.mix()` does, so a hovered lap scores the build exactly as racing it would. A gap shorter than 4% of the lap's extent is drawn that wide, so the Moon's 7 m rift shows on a card. `MapDef.blurb` is the card's line (the longer `tagline` is the HUD's).
 - **Switching** reloads the page (see `switchLap` in `main.ts`): a `World` has no teardown, and the race, rivals and HUD map are built for one lap.
@@ -170,6 +170,15 @@ On maps, `FollowCamera.chase` lazily swings the azimuth behind the direction of 
 | Lap | 44.9 s by a test autopilot (all-terrain tires, no boost); sectors 17.9 / 10.1 / 16.9 s. Measured before two changes on 2026-12-12: drive force no longer halves above 60 Hz, and the base drive was retuned for rationed turbo. Now about 29.4 s (stock Buggy, two charges, crude autopilot) |
 | Build | ≈ 60 ms on load (spline, 26k-vertex terrain, props) |
 | Frame | 120 fps (display cap), ≈ 93 draw calls, ≈ 140k triangles incl. shadow pass |
+
+## The Desk
+
+The lap lies on things instead of ground (`src/world/maps/desk.ts`, 760 m, two wide sweepers). `MapDef.desk` lists what lies on the two desks at their real sizes, 1.5 m to the centimetre, and `src/world/desk/Desk.ts` builds them in code. `terrain.none` leaves the terrain out, `track.tape` draws the road as two strips of tape, and `track.profile` gives its exact heights, so the wheels ride the covers, ramps and pages themselves.
+
+- **Desk one:** cutting mat, drawing tablet, foam-board ramp, the RCNG book and the jump; back over card, a notebook and the laptop.
+- **Desk two** (`worktable.ts`) is the off-road half, and everything on it is still desk: brown paper for dirt, ridged foam for whoops, pencils for logs, an open book for a hill, spilled coffee for mud. What's loose (`loose.ts`) moves: crumpled paper has real bodies, pencil sharpenings are only drawn.
+- **Edges:** `deadly` and `floor` make a fall a wreck.
+- **Screens:** the laptop and the tablet run Paper's Liquid Metal (`liquidMetal.ts`).
 
 ## Mars Crater Run
 

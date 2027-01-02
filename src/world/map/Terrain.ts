@@ -87,7 +87,7 @@ export class Terrain {
                 const index = iz + ix * n
                 let h = this.natural(x, z)
 
-                const hit = track.nearest(x, z, 36)
+                const hit = def.none ? null : track.nearest(x, z, 36)
                 if (hit) {
                     const sample = track.samples[hit.index]
                     const natural = h
@@ -145,7 +145,8 @@ export class Terrain {
         const { skirt, edgeHeight } = this.buildSkirt()
         this.skirt = skirt
         this.edgeHeight = edgeHeight
-        physics.addHeightfield(this.cells, this.heights, this.size, (x, z) => this.surfaceAt(x, z))
+        if (def.none) this.mesh.visible = this.skirt.visible = false
+        else physics.addHeightfield(this.cells, this.heights, this.size, (x, z) => this.surfaceAt(x, z))
         if (def.creek) {
             this.waterLevel = def.creek.level
             this.water = GROUND ? this.buildWaterLook(def.creek) : this.buildWater(def.creek)

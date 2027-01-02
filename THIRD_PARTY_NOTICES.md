@@ -52,3 +52,22 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Paper Shaders — Paper (Apache License 2.0)
+
+`src/world/desk/liquidMetal.ts` is the Liquid Metal shader of Paper Shaders
+(<https://github.com/paper-design/shaders>, `@paper-design/shaders` 0.0.84,
+`src/shaders/liquid-metal.ts`), modified: rewritten from GLSL to TSL, image mode
+only, without the tint, the small-canvas blur or the upper contour range, and
+with its colour converted to linear light. The masks it reads,
+`public/models/worlds/desk-metal.webp` and `desk-metal-car.webp`, were made with
+the package's `toProcessedLiquidMetal`. Its NOTICE reads:
+
+> Paper Shaders
+> Copyright 2026 Paper
+>
+> Powered by Paper Shaders:
+> https://shaders.paper.design
+
+Licensed under the Apache License, Version 2.0; a copy is in
+[LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt).

@@ -101,6 +101,8 @@ interface Palette {
     /** The look's grade (?look): saturation and colour balance. Moonlight drains colour and cools it. */
     saturation: number
     tint: THREE.Color
+    /** What the room reflects (EnvironmentDef.indoor), as a share of its day's. */
+    reflection: number
 }
 
 /** What the stage lets the cycle drive. */
@@ -118,6 +120,9 @@ export interface CycleHost {
 
 const c = (hex: string) => new THREE.Color(hex)
 
+/** What the night lights: a glowing material, or a light of its own. */
+type Lamp = { material: THREE.MeshStandardMaterial; glow: number } | { light: THREE.Light; glow: number }
+
 export class DayCycle {
     /** Point of the day, 0 → 1 (0.1 noon-ish, 0.4 dusk, 0.6 night, 0.88 dawn). */
     phase = 0.1
@@ -127,7 +132,8 @@ export class DayCycle {
     private readonly fogBase: { near: number; far: number }
     private readonly mix: Palette
     private last = performance.now()
-    private lamps: { material: THREE.MeshStandardMaterial; glow: number }[] | null = null
+    private lamps: Lamp[] | null = null
+    private readonly indoor: EnvironmentDef['indoor']
     private frames = 0
     private readonly stars: THREE.Mesh
     private readonly moon: THREE.Mesh
@@ -146,6 +152,7 @@ export class DayCycle {
         environment: EnvironmentDef,
         param: string,
     ) {
+        this.indoor = environment.indoor
         this.fogBase = { near: environment.fog.near, far: environment.fog.far }
         const d = new THREE.Vector3().fromArray(environment.sun.direction).normalize()
         const dayAzimuth = Math.atan2(d.z, d.x)
@@ -169,6 +176,7 @@ export class DayCycle {
             glow: 0,
             saturation: 1.12,
             tint: new THREE.Color(1.035, 1.0, 0.955),
+            reflection: 1,
         }
         // The low sun sets on the side it shone from, and rises on the other
         const dusk: Palette = {
@@ -189,6 +197,7 @@ export class DayCycle {
             glow: 1,
             saturation: 1.18,
             tint: new THREE.Color(1.07, 0.99, 0.9),
+            reflection: 0.6,
         }
         // Night stays readable: a strong blue moonlight and a blue fill, the fog pulled in close
         const night: Palette = {
@@ -211,6 +220,7 @@ export class DayCycle {
             moon: 1,
             saturation: 0.55,
             tint: new THREE.Color(0.88, 0.97, 1.16),
+            reflection: 0.2,
         }
         const dawn: Palette = {
             ...day,
@@ -231,6 +241,13 @@ export class DayCycle {
             glow: 0.8,
             saturation: 1.05,
             tint: new THREE.Color(1.04, 0.98, 1.0),
+            reflection: 0.6,
+        }
+        // In a room the window gives less at night, and the lamps do the lighting (warm: less drained, less blue)
+        if (environment.indoor) {
+            Object.assign(night, { sunIntensity: 0.55, hemiIntensity: 0.5, fog: c('#1b2036'), skyHorizon: c('#1b2036'), skyTop: c('#0c0f1d'), fogNear: 0.8, fogFar: 0.9, exposure: 1.25, saturation: 0.95, tint: new THREE.Color(1, 0.99, 1.03) })
+            Object.assign(dusk, { fog: c('#d79a72'), skyHorizon: c('#d79a72'), skyTop: c('#8a6a72'), lamps: 0.5 })
+            Object.assign(dawn, { fog: c('#dcb8a8'), skyHorizon: c('#dcb8a8'), skyTop: c('#a892a0') })
         }
         this.keys = [
             { at: 0, palette: day },
@@ -365,7 +382,7 @@ export class DayCycle {
         m.skyTop.copy(A.skyTop).lerp(B.skyTop, k)
         m.skyHorizon.copy(A.skyHorizon).lerp(B.skyHorizon, k)
         m.tint.copy(A.tint).lerp(B.tint, k)
-        for (const key of ['sunIntensity', 'elevation', 'hemiIntensity', 'fogNear', 'fogFar', 'exposure', 'stars', 'lamps', 'moon', 'glow', 'saturation'] as const) m[key] = lerp(A[key], B[key])
+        for (const key of ['sunIntensity', 'elevation', 'hemiIntensity', 'fogNear', 'fogFar', 'exposure', 'stars', 'lamps', 'moon', 'glow', 'saturation', 'reflection'] as const) m[key] = lerp(A[key], B[key])
         // Shortest way round for the light's azimuth
         let turn = B.azimuth - A.azimuth
         turn = Math.atan2(Math.sin(turn), Math.cos(turn))
@@ -390,22 +407,28 @@ export class DayCycle {
 
         daylight.night = m.moon
         daylight.lamps = m.lamps
-        setOpacity(this.stars, m.stars)
-        setOpacity(this.moon, m.moon)
-        setOpacity(this.sunDisc, m.glow)
+        const sky = this.indoor ? 0 : 1
+        setOpacity(this.stars, m.stars * sky)
+        setOpacity(this.moon, m.moon * sky)
+        setOpacity(this.sunDisc, m.glow * sky)
+        if (this.indoor) host.scene.environmentIntensity = this.indoor.reflection * m.reflection
         // The moon rides where the night light comes from; the low sun's disc on its horizon
         this.moon.position.copy(this.direction).multiplyScalar(1100)
         this.moon.lookAt(0, 0, 0)
         this.sunDisc.position.set(Math.cos(m.azimuth), Math.max(0.03, Math.sin(m.elevation) * 0.6), Math.sin(m.azimuth)).normalize().multiplyScalar(1120)
         this.sunDisc.lookAt(0, 0, 0)
 
-        for (const lamp of this.lamps ?? []) lamp.material.emissiveIntensity = lamp.glow * m.lamps
+        for (const lamp of this.lamps ?? []) {
+            if ('material' in lamp) lamp.material.emissiveIntensity = lamp.glow * m.lamps
+            else lamp.light.intensity = lamp.glow * m.lamps
+        }
     }
 
-    /** Materials that glow at night: anything whose userData.nightGlow is set (Scenery's marker caps). */
+    /** What glows at night: any material or light whose userData.nightGlow is set (Scenery's marker caps, a desk lamp). */
     private collectLamps() {
-        const found: { material: THREE.MeshStandardMaterial; glow: number }[] = []
+        const found: Lamp[] = []
         this.host.scene.traverse((object) => {
+            if (object instanceof THREE.Light && object.userData.nightGlow) found.push({ light: object, glow: object.userData.nightGlow })
             const material = (object as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined
             if (material && !Array.isArray(material) && material.userData?.nightGlow) found.push({ material, glow: material.userData.nightGlow })
         })

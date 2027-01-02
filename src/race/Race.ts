@@ -326,6 +326,9 @@ export class LapRun {
     /** Took the flag (or was placed when the result closed): on the cool-down lap. */
     done = false
 
+    /** Seconds spent under the road, off the thing it runs over (TrackDef.sunk). */
+    sunkFor = 0
+
     private missedWarned = -1
     private sectorStartTime = 0
     private wrongWayTimer = 0
@@ -406,7 +409,8 @@ export class LapRun {
         // Wrong way: moving against the track for a while (not while down a hole under the road, a
         // rift the car is driving out of)
         const along = velocity.x * sample.tangent.x + velocity.z * sample.tangent.z
-        const sunk = position.y < sample.position.y - 4
+        const sunk = position.y < sample.position.y - track.sunk
+        this.sunkFor = sunk ? this.sunkFor + dt : 0
         this.wrongWayTimer = along < -1.5 && !sunk ? this.wrongWayTimer + dt : Math.max(0, this.wrongWayTimer - dt * 2)
         const wrong = this.wrongWayTimer > 1.2
         if (wrong !== this.wrongWay) {

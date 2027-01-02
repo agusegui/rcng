@@ -217,11 +217,24 @@ export class Track {
     readonly islands: IslandDef[]
     /** The natural kickers (?trail): earth mounds the trail's mesh rises into. */
     private readonly mounds: Mound[] = []
+    /** The look's parts (core/flags), all off where the lap lies on other things (`TrackDef.tape`). */
+    private readonly trails: boolean
+    private readonly reliefs: boolean
+    private readonly grounds: boolean
+    /** A car this far under the road has come off it (m). */
+    readonly sunk: number
+    /** A car below this is out (the map's `floor`; World sets it). */
+    floor = -20
     /** The starting grid's pole column: the inside of the first bend (-1 left, 1 right). */
     private readonly poleSide: -1 | 1
 
     constructor(private readonly def: TrackDef, physics: Physics, private readonly seed: number) {
         this.group.name = 'track'
+        const drawn = def.tape === undefined
+        this.trails = TRAIL && drawn
+        this.reliefs = RELIEF && drawn
+        this.grounds = GROUND && drawn
+        this.sunk = def.sunk ?? 4
         const { samples, length, spacing, segmentDistances } = sampleTrack(def)
         this.samples = samples
         this.length = length
@@ -229,18 +242,21 @@ export class Track {
         this.pointDistances = segmentDistances
         this.sectorStarts = def.sectors.map((sector, index) => (index === 0 ? 0 : segmentDistances[sector.fromPoint]))
         this.markBridges()
-        if (TRAIL) this.patch()
-        this.islands = TRAIL ? (def.islands ?? []).map((island) => ({ ...island })) : []
-        this.marks = TRAIL ? new TrackMarks(this) : null
+        if (this.trails) this.patch()
+        this.islands = this.trails ? (def.islands ?? []).map((island) => ({ ...island })) : []
+        this.marks = this.trails ? new TrackMarks(this) : null
         this.index()
-        this.buildRoad(seed)
-        this.buildKerbs()
+        if (def.tape) this.buildTape(def.tape)
+        else {
+            this.buildRoad(seed)
+            this.buildKerbs()
+        }
         this.buildStartLine()
         const bend = samples.find((sample) => Math.abs(sample.curvature) > 1 / 80)
         this.poleSide = bend && bend.curvature < 0 ? 1 : -1
         this.buildGrid()
         this.buildColliders(physics)
-        if (RELIEF) physics.relief = (x, z, state) => this.reliefAt(x, z, state)
+        if (this.reliefs) physics.relief = (x, z, state) => this.reliefAt(x, z, state)
         this.buildKickers(physics)
         this.buildBridges(physics)
     }
@@ -250,7 +266,7 @@ export class Track {
      * its colour, and a natural kicker's flanks run down to it.
      */
     dress(terrain: Terrain, physics: Physics): void {
-        if (TRAIL) this.buildTrail(terrain, physics)
+        if (this.trails) this.buildTrail(terrain, physics)
     }
 
     /** ?trail: mud holes and the like (`TrackDef.patches`): stretches of the road with another surface. */
@@ -476,7 +492,7 @@ export class Track {
             const c = new THREE.Color(0, 0, 0)
             // ?trail: tarmac and trail meet at a clean edge, without the blend's brown band
             const kind = (k: number) => natural(this.samples[(k + m) % m].surface)
-            for (let k = -2; k <= 2; k++) c.add(colors[(TRAIL && kind(i + k) !== kind(i) ? i : i + k + m) % m])
+            for (let k = -2; k <= 2; k++) c.add(colors[(this.trails && kind(i + k) !== kind(i) ? i : i + k + m) % m])
             const grain = 1 + (valueNoise(this.samples[i].distance * 0.35, 3.1, seed) - 0.5) * (this.samples[i].surface === 'asphalt' ? 0.06 : 0.16)
             return c.multiplyScalar(grain / 5)
         })
@@ -536,13 +552,13 @@ export class Track {
             }
             previous = next
         }
-        const road = this.mesh(positions, vertexColors, 'road', false, GROUND ? cover : undefined)
+        const road = this.mesh(positions, vertexColors, 'road', false, this.grounds ? cover : undefined)
         if (this.marks) {
             road.geometry.setAttribute('track', new THREE.Float32BufferAttribute(frame, 2))
             road.material = groundMaterial({ side: THREE.DoubleSide, marks: this.marks })
         }
         this.group.add(road)
-        if (RELIEF && !TRAIL) this.buildRelief(bases)
+        if (this.reliefs && !this.trails) this.buildRelief(bases)
     }
 
     /**
@@ -567,7 +583,7 @@ export class Track {
 
     /** ?trail: whether the road between sample `i` and the next is a trail (natural ground, off any bridge). */
     private trail(i: number): boolean {
-        if (!TRAIL) return false
+        if (!this.trails) return false
         const a = this.samples[i]
         const b = this.samples[(i + 1) % this.samples.length]
         return !a.gap && !b.gap && !a.bridge && !b.bridge && (natural(a.surface) || natural(b.surface))
@@ -575,7 +591,7 @@ export class Track {
 
     /** Whether the road between sample `i` and the next has relief (?relief): either end does. */
     private shaped(i: number): boolean {
-        if (!RELIEF) return false
+        if (!this.reliefs) return false
         const has = (sample: TrackSample) => reliefWeights(sample.surface).some((v) => v > 0)
         const a = this.samples[i]
         const b = this.samples[(i + 1) % this.samples.length]
@@ -879,6 +895,47 @@ export class Track {
         }
     }
 
+    /** The lap's edges as two strips of tape stuck to whatever it runs over (`TrackDef.tape`); none where it's too narrow (a ruler shows its own) or the road is loose ground, which has no formal edge. */
+    private buildTape(tape: string): void {
+        const positions: number[] = []
+        const m = this.samples.length
+        const WIDTH = 0.5
+        const bare = (sample: TrackSample) => sample.gap || sample.width < 8 || sample.surface !== 'asphalt'
+        // A bend's edge in steps of half a metre: between samples, curved through their neighbours
+        const STEPS = 3
+        const edge = (i: number, side: number, inset: number) => {
+            const sample = this.samples[(i + m) % m]
+            return this.point(sample, side * (sample.width / 2 - inset), 0.025)
+        }
+        const curve = new THREE.CatmullRomCurve3()
+        for (let i = 0; i < m; i++) {
+            const around = [-1, 0, 1, 2].map((k) => this.samples[(i + k + m) % m])
+            if (bare(around[1]) || bare(around[2])) continue
+            for (const side of [-1, 1]) {
+                const line = (inset: number) => {
+                    const ends = [edge(i, side, inset), edge(i + 1, side, inset)]
+                    // Beside a gap or a step there's no neighbour to curve through
+                    if (around.some((sample) => bare(sample)) || Math.abs(around[1].curvature) < 1 / 200) return [0, 1, 2, 3].map((k) => ends[0].clone().lerp(ends[1], k / STEPS))
+                    curve.points = [edge(i - 1, side, inset), ...ends, edge(i + 2, side, inset)]
+                    return [0, 1, 2, 3].map((k) => curve.getPoint((1 + k / STEPS) / 3))
+                }
+                const inner = line(WIDTH)
+                const outer = line(0)
+                for (let k = 0; k < STEPS; k++) {
+                    const quad = [inner[k], outer[k], outer[k + 1], inner[k + 1]]
+                    for (const q of side > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) positions.push(quad[q].x, quad[q].y, quad[q].z)
+                }
+            }
+        }
+        const geometry = new THREE.BufferGeometry()
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+        geometry.computeVertexNormals()
+        const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: tape, roughness: 0.55, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }))
+        mesh.name = 'tape'
+        mesh.receiveShadow = true
+        this.group.add(mesh)
+    }
+
     private buildKerbs(): void {
         const positions: number[] = []
         const colors: number[] = []
@@ -1056,7 +1113,7 @@ export class Track {
     private mound(first: number, last: number, lip: number, down: number, profile: (s: number) => number): boolean {
         const m = this.samples.length
         const surface = this.samples[(lip + m) % m].surface
-        if (!TRAIL || !natural(surface) || down <= 0) return false
+        if (!this.trails || !natural(surface) || down <= 0) return false
         const railed = this.railLine()
         for (let i = first - 3; i <= last + 3; i++) {
             const sample = this.samples[(i + m) % m]
@@ -1223,7 +1280,7 @@ export class Track {
             const indices: number[] = []
             // ?trail: off the tarmac the road's edge slopes down to the ground over 1.55 m (trailEdge)
             // instead of stopping 0.14 m above it, so a trail has no kerb, felt or seen
-            const sloped = TRAIL && natural(this.samples[start].surface)
+            const sloped = this.trails && natural(this.samples[start].surface)
             const row = sloped ? 5 : 3
             for (let k = 0; k < count; k++) {
                 const sample = this.samples[(start + k) % m]
@@ -1242,7 +1299,7 @@ export class Track {
                 }
             }
             const collider = physics.addTrimesh(new Float32Array(vertices), new Uint32Array(indices), this.samples[start].surface)
-            if (RELIEF) physics.markRelief(collider)
+            if (this.reliefs) physics.markRelief(collider)
         })
     }
 
@@ -1352,6 +1409,8 @@ export function sampleTrack(def: TrackDef): { samples: TrackSample[]; length: nu
     // Rebase segment distances onto the start line
     const rebased = segmentDistances.map((d) => (((d - startOffset) % length) + length) % length)
 
+    if (def.profile) applyProfile(samples, def.profile.map(({ point, offset, y }) => ({ at: (((rebased[point] + offset) % length) + length) % length, y })), length)
+
     // Tangents, right vectors, curvature
     const m = samples.length
     const tangentH: THREE.Vector3[] = []
@@ -1390,6 +1449,21 @@ export function sampleTrack(def: TrackDef): { samples: TrackSample[]; length: nu
     }
 
     return { samples, length, spacing, segmentDistances: rebased }
+}
+
+/** Heights straight from `stops` (round the lap), each corner eased over one sample. */
+function applyProfile(samples: TrackSample[], stops: { at: number; y: number }[], length: number): void {
+    stops.sort((a, b) => a.at - b.at)
+    const height = (d: number) => {
+        const k = stops.findIndex((stop) => stop.at > d)
+        const b = stops[k < 0 ? 0 : k]
+        const a = stops[(k < 0 ? stops.length : k || stops.length) - 1]
+        const span = (b.at - a.at + length) % length || length
+        return a.y + ((b.y - a.y) * ((d - a.at + length) % length)) / span
+    }
+    const raw = samples.map((sample) => height(sample.distance))
+    const m = samples.length
+    samples.forEach((sample, i) => (sample.position.y = (raw[(i - 1 + m) % m] + 2 * raw[i] + raw[(i + 1) % m]) / 4))
 }
 
 /** What a lap is made of, by share of distance (dirt with rollers counts as whoops). */

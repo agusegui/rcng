@@ -79,9 +79,8 @@ import { Livery } from './vehicle/Livery'
 import { Player } from './vehicle/Player'
 import { rigCar, type CarRig } from './vehicle/rigCar'
 import { VehicleVisual } from './vehicle/VehicleVisual'
-import { maps } from './world/maps'
+import { firstLap, maps } from './world/maps'
 import { lapPreview } from './world/maps/laps'
-import { redMesa } from './world/maps/redMesa'
 import { Tent } from './world/Tent'
 import { TestTrack } from './world/TestTrack'
 import { World } from './world/World'
@@ -89,7 +88,7 @@ import { loadSetKit } from './world/sets'
 import { Podium, PODIUM_URL } from './world/Podium'
 
 // ?map=mars → Mars Crater Run; ?map=proving → the 3×3 surface test grid from slice 1.
-// Default: the lap last picked in the garage's lap step, else Red Mesa. `?map=` isn't saved.
+// Default: the lap last picked in the garage's lap step, else the first (The Desk). `?map=` isn't saved.
 // ?mode=drive skips the paddock and starts on the grid.
 // ?rivals=0 drives alone; ?peace keeps the arsenal bolted on but silent; ?mute starts muted.
 // ?players=2…4 opens with that many at the screen (P2 on the keyboard's right half, P3 and P4 on pads).
@@ -140,7 +139,7 @@ function initialMap(): string {
             asked = null
         }
     }
-    return asked === 'proving' || (asked !== null && Object.hasOwn(maps, asked)) ? asked : redMesa.id
+    return asked === 'proving' || (asked !== null && Object.hasOwn(maps, asked)) ? asked : firstLap.id
 }
 
 /** `open`: the step the paddock comes back on (the parts, on from a race's result). */
@@ -167,7 +166,7 @@ async function start() {
     const app = document.querySelector<HTMLElement>('#app')!
     // ?ui=kit: the HUD kit on a bench (every skin, fake signals), no game
     if (params.get('ui') === 'kit') return void import('./ui/hud/Gallery').then(({ showGallery }) => showGallery(app))
-    const def = MAP === 'proving' ? null : (maps[MAP] ?? redMesa)
+    const def = MAP === 'proving' ? null : (maps[MAP] ?? firstLap)
     // The lap's set kit (start arch, paddock) loads alongside the renderer, so the world stands whole at once
     const [stage, physics, sets] = await Promise.all([Stage.create(app), Physics.create(), loadSetKit(def?.sets?.url)])
 
@@ -203,8 +202,9 @@ async function start() {
     let visual = new VehicleVisual(stage.scene, vehicle, { wake: true, player: true })
     const camera = new FollowCamera(stage.camera, stage.renderer.domElement)
     /** Showroom camera: about 32° down onto the open deck (the paddock has no roof any more). */
-    const GARAGE_PHI = Math.PI * 0.32
-    const GARAGE_RADIUS = 11
+    const garageView = world?.def.paddock?.view
+    const GARAGE_PHI = garageView ? Math.PI / 2 - THREE.MathUtils.degToRad(garageView.pitch) : Math.PI * 0.32
+    const GARAGE_RADIUS = garageView?.distance ?? 11
     type DebugPane = (ReturnType<typeof createDebugPanel> & { refreshTire?: () => void }) | null
     let debug = createDebugPanel(vehicle) as DebugPane
 
@@ -227,7 +227,7 @@ async function start() {
     // ------------------------------------------------------------------ car voices
     const carAudio = new CarAudio(combat.sfx)
     const music = new Music(combat.sfx)
-    music.setLap(MAP === 'proving' ? redMesa.id : MAP) // the proving grid plays the first lap's song
+    music.setLap(MAP === 'proving' ? firstLap.id : MAP) // the proving grid plays the first lap's song
     let playerVoice = voiceProfile(carId, build.engine, turbos[build.turbo])
     /** A rival's engine note: its cup build's engine and turbo, or its family's stock engine and blower. */
     const rivalVoices = new Map<Rival, VoiceProfile>()
@@ -397,7 +397,7 @@ async function start() {
         }
     }
     wireCharges()
-    const rivals = params.get('rivals') === '0' ? null : new Rivals(physics, stage.scene, combat, world?.track ?? null, world?.def.airGravity)
+    const rivals = params.get('rivals') === '0' ? null : new Rivals(physics, stage.scene, combat, world?.track ?? null, world?.def.airGravity, world?.def.deadly)
     /** A regular's shopping, down its plan (its signature kit, then the engine), as far as its vault reaches. */
     const rivalShopping = (cast: Rival['cast']) =>
         rivalShop(vaultOf(career, rivalRacer(cast.name)), cast.car, rivalPlan(cast.car, { gun: cast.gun, rockets: cast.rockets, bombs: cast.bombs, armor: cast.armor }))
@@ -594,7 +594,7 @@ async function start() {
         if (switchingLap) return
         const kept = saveMode(next)
         if (next === gameMode) return builder.setCategory('lap') // already in it: on to the next step
-        reloadInto(next === 'cup' ? cupLap(career) : (world?.def.id ?? redMesa.id), modeNames[next], 'mode', (url) => {
+        reloadInto(next === 'cup' ? cupLap(career) : (world?.def.id ?? firstLap.id), modeNames[next], 'mode', (url) => {
             url.searchParams.delete('free')
             if (next === 'free' && !kept) url.searchParams.set('free', '')
         })
@@ -796,7 +796,7 @@ async function start() {
     /** Metres past the line the podium stands, its number plates toward the way the race runs. */
     const PODIUM_ALONG = 18
     /** The ↵ key's word for each lap. */
-    const lapKeys: Record<string, string> = { redMesa: 'Red Mesa', mars: 'Mars', moon: 'Moon' }
+    const lapKeys: Record<string, string> = { redMesa: 'Red Mesa', mars: 'Mars', moon: 'Moon', desk: 'The Desk' }
     const racerOf = (id: number): RacerId | null => {
         const index = seats.findIndex((seat) => seat.combatant.id === id)
         if (index >= 0) return seatRacer(index)
@@ -1038,6 +1038,7 @@ async function start() {
             race.reset()
             world.track.marks?.clear(stage.renderer)
             world.dust?.clear()
+            world.desk?.loose?.reset()
         }
         for (const seat of seats) placeSeat(seat, startPose(seat))
     }
@@ -1744,7 +1745,9 @@ async function start() {
             const car = seat.vehicle
             car.updatePostPhysics(ticker)
             seat.travel.copy(car.velocity).divideScalar(Math.max(ticker.delta, 1e-4))
-            if (car.position.y < (world?.def.floor ?? -20)) respawnSeat(seat)
+            if (car.position.y < (world?.def.floor ?? -20)) {
+                if (!(world?.def.deadly && mode === 'drive' && combat.fall(seat.combatant))) respawnSeat(seat)
+            }
             if (car.wheelsInContact === 0) seat.airborne += ticker.delta
             else {
                 const landing = mode === 'drive' && seat.airborne > 0.35 ? Math.min(1, seat.airborne - 0.25) : 0
@@ -1752,11 +1755,17 @@ async function start() {
                 seat.airborne = 0
             }
             if (mode === 'drive') seat.run?.update(ticker.delta, car.position, seat.travel)
+            // Fell off a book onto the desk: there's no driving back up, so it goes back by itself
+            if (world?.def.desk && seat.run && seat.combatant.alive && car.position.y > (world.def.floor ?? -20) && seat.run.sunkFor > 2) {
+                seat.run.sunkFor = 0
+                respawnSeat(seat)
+            }
         }
         rivals?.updatePost(ticker)
         const cars = [...driving().map((seat) => seat.vehicle), ...(rivals?.list.map((rival) => rival.vehicle) ?? [])]
         // ?dust: every car's wheels throw up the ground
         if (world?.dust && mode === 'drive') for (const car of cars) world.dust.kick(car, ticker.delta)
+        world?.desk?.loose?.update(mode === 'drive' ? cars : [], ticker.deltaScaled)
         // ?trail: every car's tyres mark the road
         if (world?.track.marks && mode === 'drive') for (const car of cars) world.track.marks.record(car.wheels, car.slide)
         if (mode === 'drive' && world && race && standings && !ceremony) {
