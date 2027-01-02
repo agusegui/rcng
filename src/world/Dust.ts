@@ -172,8 +172,8 @@ export class Dust {
         // Lit from above: a puff is brighter on top than underneath
         const height = varying(ry.add(0.5))
         material.colorNode = B.rgb.mul(n.mul(0.3).add(0.85)).mul(mix(float(1), height.mul(0.5).add(0.72), float(1).sub(C.z)))
-        // Faded where it meets the ground (spray only just: it hangs over the water)
-        material.opacityNode = shape.mul(B.a).mul(mix(softEdge(mix(float(1.1), float(0.25), min(C.w, 1))), float(1), C.z))
+        // Faded where it meets the ground (spray only just: it hangs over the water; foam lies on it)
+        material.opacityNode = shape.mul(B.a).mul(softEdge(mix(mix(float(1.1), float(0.25), min(C.w, 1)), float(0.01), C.z)))
         this.mesh = new THREE.Mesh(this.geometry, material)
         this.mesh.name = 'dust'
         this.mesh.frustumCulled = false
@@ -186,8 +186,8 @@ export class Dust {
         this.texture.minFilter = THREE.LinearFilter
         this.texture.needsUpdate = true
 
-        stage.scene.add(this.mesh)
-        stage.scene.fogNode = this.fogNode()
+        air.scene.add(this.mesh)
+        stage.scene.fogNode = air.scene.fogNode = this.fogNode()
         air.dustAt = (x, z) => this.sample(x, z)
     }
 
@@ -497,7 +497,7 @@ export class Dust {
     }
 
     dispose(): void {
-        if (this.stage.scene.fogNode) this.stage.scene.fogNode = null
+        this.stage.scene.fogNode = air.scene.fogNode = null
         air.dustAt = () => 0
         this.mesh.removeFromParent()
         this.geometry.dispose()

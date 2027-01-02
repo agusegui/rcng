@@ -10,9 +10,16 @@ export interface Lamp {
     readonly position: THREE.Vector3
     readonly direction: THREE.Vector3
     strength: number
+    /** Before each frame is drawn: put the beam and lenses, which live in `air.scene`, where the car is. */
+    follow(): void
 }
 
 export const air = {
+    /**
+     * What hangs in the air and is drawn in a pass of its own (render/AirPass.ts): dust and beams.
+     * Without the look it's a part of the main scene (Stage.create).
+     */
+    scene: new THREE.Scene(),
     /** Every car's headlights (?time). */
     lamps: new Set<Lamp>(),
     /** How much dust hangs in the air at (x, z), as visibility lost per metre (?dust; 0 without it). */

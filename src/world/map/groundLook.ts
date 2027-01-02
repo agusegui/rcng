@@ -77,11 +77,14 @@ export function detail(cover: Cover, options: { gravelScale?: FloatNode; chips?:
     const rim = smoothstep(0.03, 0.2, stones.g).mul(smoothstep(0.42, 0.26, stones.g)).mul(gravel)
     const grit = centred(at(3, 0.5).b)
     // Chips: stones about 0.1 m, in loose clusters, lighter than the ground they lie on
-    const chipCells = at(2.7, 0.37).g
-    const chip = smoothstep(0.5, 0.78, chipCells)
-        .mul(smoothstep(0.5, 0.68, at(6.1, 0.71).r))
-        .mul(smoothstep(0.3, 0.7, at(1.9, 0.13).b))
-        .mul(options.chips ?? float(0))
+    // (only where a trail asks for them: three reads of the noise the open ground does without)
+    const chipCells = options.chips ? at(2.7, 0.37).g : null
+    const chip = chipCells
+        ? smoothstep(0.5, 0.78, chipCells)
+              .mul(smoothstep(0.5, 0.68, at(6.1, 0.71).r))
+              .mul(smoothstep(0.3, 0.7, at(1.9, 0.13).b))
+              .mul(options.chips!)
+        : float(0)
 
     // Rock: strata in height, cracked (skewed sampling so vertical faces don't smear)
     const skew = vec2(positionWorld.x.add(positionWorld.y), positionWorld.z.sub(positionWorld.y))

@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { lookPart, optIn } from '../core/flags'
 import type { EnvironmentDef } from '../world/map/types'
+import { air } from './air'
 import { DayCycle, TIME, type CycleHost } from './DayCycle'
 import { Look } from './Look'
 import { pixelRatio, quality, type QualityTier } from './quality'
@@ -118,6 +119,7 @@ export class Stage implements CycleHost {
         const stage = new Stage(renderer, container)
         // ?ao: contact shadows whatever the tier (the look bench)
         if (look) stage.look = new Look(renderer, stage.scene, stage.camera, { bloom: stage.tier.bloom, tilt: stage.tier.tilt, ao: stage.tier.ao || optIn('ao') })
+        else stage.scene.add(air.scene)
         return stage
     }
 
@@ -348,7 +350,7 @@ export class Stage implements CycleHost {
         this.scene.traverse((object) => {
             if (object instanceof THREE.Light) for (let at: THREE.Object3D | null = object; at; at = at.parent) lights.add(at)
         })
-        this.scene.traverse((object) => {
+        const show = (object: THREE.Object3D) => {
             if (object.frustumCulled) {
                 object.frustumCulled = false
                 undo.push(() => (object.frustumCulled = true))
@@ -358,15 +360,23 @@ export class Stage implements CycleHost {
                 object.visible = true
                 undo.push(() => (object.visible = false))
             }
-        })
+        }
+        for (const lamp of air.lamps) lamp.follow()
+        this.scene.traverse(show)
+        if (this.look) air.scene.traverse(show)
         const canvas = this.renderer.domElement
         canvas.style.visibility = 'hidden'
-        this.render()
+        this.draw()
         for (const step of undo) step()
         requestAnimationFrame(() => requestAnimationFrame(() => (canvas.style.visibility = '')))
     }
 
     render(): void {
+        for (const lamp of air.lamps) lamp.follow()
+        this.draw()
+    }
+
+    private draw(): void {
         this.cycle?.update()
         if (this.views) return this.renderViews(this.views)
         if (this.look) return this.look.render(this.focus)
