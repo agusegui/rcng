@@ -69,7 +69,8 @@ export function clockPhase(date = new Date()): number {
 const dark = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null
 
 /** How dark it is (0 day → 1 night) and how bright the night lamps are, for anything that reacts. */
-export const daylight = { night: 0, lamps: 0 }
+/** `outside`: what comes in at a window (1 by day), for a lap in a room. */
+export const daylight = { night: 0, lamps: 0, outside: new THREE.Color(1, 1, 1) }
 /** The sky's colour where water reflects it (waterLook), kept in step with the cycle. */
 export const skyTint = uniform(new THREE.Color('#dfe8ec'))
 
@@ -103,6 +104,8 @@ interface Palette {
     tint: THREE.Color
     /** What the room reflects (EnvironmentDef.indoor), as a share of its day's. */
     reflection: number
+    /** The light at the room's window. */
+    outside: THREE.Color
 }
 
 /** What the stage lets the cycle drive. */
@@ -177,6 +180,7 @@ export class DayCycle {
             saturation: 1.12,
             tint: new THREE.Color(1.035, 1.0, 0.955),
             reflection: 1,
+            outside: new THREE.Color(1, 1, 1),
         }
         // The low sun sets on the side it shone from, and rises on the other
         const dusk: Palette = {
@@ -198,6 +202,7 @@ export class DayCycle {
             saturation: 1.18,
             tint: new THREE.Color(1.07, 0.99, 0.9),
             reflection: 0.6,
+            outside: new THREE.Color(0.95, 0.44, 0.2),
         }
         // Night stays readable: a strong blue moonlight and a blue fill, the fog pulled in close
         const night: Palette = {
@@ -221,6 +226,7 @@ export class DayCycle {
             saturation: 0.55,
             tint: new THREE.Color(0.88, 0.97, 1.16),
             reflection: 0.2,
+            outside: new THREE.Color(0.012, 0.019, 0.042),
         }
         const dawn: Palette = {
             ...day,
@@ -242,12 +248,13 @@ export class DayCycle {
             saturation: 1.05,
             tint: new THREE.Color(1.04, 0.98, 1.0),
             reflection: 0.6,
+            outside: new THREE.Color(0.72, 0.46, 0.4),
         }
         // In a room the window gives less at night, and the lamps do the lighting (warm: less drained, less blue)
         if (environment.indoor) {
-            Object.assign(night, { sunIntensity: 0.55, hemiIntensity: 0.5, fog: c('#1b2036'), skyHorizon: c('#1b2036'), skyTop: c('#0c0f1d'), fogNear: 0.8, fogFar: 0.9, exposure: 1.25, saturation: 0.95, tint: new THREE.Color(1, 0.99, 1.03) })
-            Object.assign(dusk, { fog: c('#d79a72'), skyHorizon: c('#d79a72'), skyTop: c('#8a6a72'), lamps: 0.5 })
-            Object.assign(dawn, { fog: c('#dcb8a8'), skyHorizon: c('#dcb8a8'), skyTop: c('#a892a0') })
+            Object.assign(night, { sunIntensity: 0.75, hemiSky: c('#d3a473'), hemiGround: c('#4a3323'), hemiIntensity: 0.5, reflection: 0.85, fog: c('#1b2036'), skyHorizon: c('#1b2036'), skyTop: c('#0c0f1d'), fogNear: 0.8, fogFar: 0.9, exposure: 1.25, saturation: 0.95, tint: new THREE.Color(1, 0.99, 1.03) })
+            Object.assign(dusk, { sun: c('#ffb583'), hemiSky: c('#b6a3b8'), saturation: 1.03, tint: new THREE.Color(1.03, 0.99, 0.95), outside: new THREE.Color(0.92, 0.56, 0.37), reflection: 0.85, fog: c('#d79a72'), skyHorizon: c('#d79a72'), skyTop: c('#8a6a72'), lamps: 0.5 })
+            Object.assign(dawn, { hemiSky: c('#c9a9ae'), reflection: 0.85, fog: c('#dcb8a8'), skyHorizon: c('#dcb8a8'), skyTop: c('#a892a0') })
         }
         this.keys = [
             { at: 0, palette: day },
@@ -259,7 +266,7 @@ export class DayCycle {
             { at: 0.95, palette: day },
             { at: 1, palette: day },
         ]
-        this.mix = { ...day, sun: day.sun.clone(), hemiSky: day.hemiSky.clone(), hemiGround: day.hemiGround.clone(), fog: day.fog.clone(), skyTop: day.skyTop.clone(), skyHorizon: day.skyHorizon.clone(), tint: day.tint.clone() }
+        this.mix = { ...day, sun: day.sun.clone(), hemiSky: day.hemiSky.clone(), hemiGround: day.hemiGround.clone(), fog: day.fog.clone(), skyTop: day.skyTop.clone(), skyHorizon: day.skyHorizon.clone(), tint: day.tint.clone(), outside: day.outside.clone() }
 
         this.stars = starField()
         this.moon = disc(26, '#e9eefb')
@@ -382,6 +389,7 @@ export class DayCycle {
         m.skyTop.copy(A.skyTop).lerp(B.skyTop, k)
         m.skyHorizon.copy(A.skyHorizon).lerp(B.skyHorizon, k)
         m.tint.copy(A.tint).lerp(B.tint, k)
+        m.outside.copy(A.outside).lerp(B.outside, k)
         for (const key of ['sunIntensity', 'elevation', 'hemiIntensity', 'fogNear', 'fogFar', 'exposure', 'stars', 'lamps', 'moon', 'glow', 'saturation', 'reflection'] as const) m[key] = lerp(A[key], B[key])
         // Shortest way round for the light's azimuth
         let turn = B.azimuth - A.azimuth
@@ -407,6 +415,7 @@ export class DayCycle {
 
         daylight.night = m.moon
         daylight.lamps = m.lamps
+        daylight.outside.copy(m.outside)
         const sky = this.indoor ? 0 : 1
         setOpacity(this.stars, m.stars * sky)
         setOpacity(this.moon, m.moon * sky)
@@ -443,6 +452,7 @@ export class DayCycle {
 
     dispose(): void {
         daylight.night = daylight.lamps = 0
+        daylight.outside.setRGB(1, 1, 1)
         dark?.removeEventListener('change', this.onScheme)
         for (const mesh of [this.stars, this.moon, this.sunDisc]) {
             mesh.removeFromParent()

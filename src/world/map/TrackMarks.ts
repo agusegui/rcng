@@ -243,7 +243,9 @@ export class TrackMarks {
         renderer.setRenderTarget(previous)
         renderer.setClearColor(color, alpha)
         this.cleared = true
-        this.count = 0
+        // One stamp of no size waiting, so their shader is there before a wheel needs it
+        this.positions.fill(0, 0, 18)
+        this.count = 1
     }
 
     /** The marks at a road point, as a TSL node (r packed, g scrub, b mud), from the mesh's (s, l). */

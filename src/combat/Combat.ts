@@ -169,6 +169,10 @@ export class Combat {
     ) {
         this.fx = new Fx(scene)
         this.fx.tracers = this.bullets
+        // One bomb's glow, never shown, so its shader is there before the first is dropped (Stage.warm)
+        const glow = new THREE.Sprite(glowMaterial)
+        glow.visible = false
+        scene.add(glow)
         this.ray = new physics.rapier.Ray({ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 })
     }
 

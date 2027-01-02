@@ -510,3 +510,49 @@ export function film(): THREE.CanvasTexture {
         }
     return texture(element, { repeat: true })
 }
+
+/** The studio's posters, four side by side: RCNG's own, and one for each lap past the desk (Red Mesa, Mars, the Moon). Seen only out of focus (room.ts). */
+export function posters(): THREE.CanvasTexture {
+    const [W, H] = [384, 512]
+    const [element, ctx] = canvas(W * 4, H)
+    const words = (text: string, x: number, y: number, size: number, ink: string) => {
+        ctx.fillStyle = ink
+        ctx.font = `800 ${size}px ${FACE}`
+        ctx.textAlign = 'center'
+        ctx.fillText(text, x, y)
+    }
+    const shape = (fill: string, points: [number, number][], x: number) => {
+        ctx.fillStyle = fill
+        ctx.beginPath()
+        points.forEach(([px, py], i) => (i ? ctx.lineTo(x + px, py) : ctx.moveTo(x + px, py)))
+        ctx.fill()
+    }
+    const round = (fill: string, x: number, y: number, r: number) => {
+        ctx.fillStyle = fill
+        ctx.beginPath()
+        ctx.arc(x, y, r, 0, Math.PI * 2)
+        ctx.fill()
+    }
+    ctx.fillStyle = RED
+    ctx.fillRect(0, 0, W, H)
+    words('RCNG', W / 2, H / 2 + 42, 122, PAPER)
+    const lap = (cell: number, sky: string, disc: string, far: string, near: string) => {
+        const x = cell * W
+        ctx.fillStyle = PAPER
+        ctx.fillRect(x, 0, W, H)
+        ctx.save()
+        ctx.beginPath()
+        ctx.rect(x + 22, 22, W - 44, H - 44)
+        ctx.clip()
+        ctx.fillStyle = sky
+        ctx.fillRect(x, 0, W, H)
+        round(disc, x + W * 0.64, 168, 62)
+        shape(far, [[0, 350], [60, 250], [170, 250], [205, 330], [384, 300], [384, 512], [0, 512]], x)
+        shape(near, [[0, 430], [150, 390], [384, 440], [384, 512], [0, 512]], x)
+        ctx.restore()
+    }
+    lap(1, '#efb26a', '#f6e3b8', '#b5502a', '#7a2f1d')
+    lap(2, '#e8824f', '#ffd9a8', '#9c3a22', '#4f1c17')
+    lap(3, '#191b24', '#5f93c9', '#8d9096', '#c9cbd0')
+    return texture(element)
+}

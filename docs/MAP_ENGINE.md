@@ -173,11 +173,14 @@ On maps, `FollowCamera.chase` lazily swings the azimuth behind the direction of 
 
 ## The Desk
 
-The lap lies on things instead of ground (`src/world/maps/desk.ts`, 760 m, two wide sweepers). `MapDef.desk` lists what lies on the two desks at their real sizes, 1.5 m to the centimetre, and `src/world/desk/Desk.ts` builds them in code. `terrain.none` leaves the terrain out, `track.tape` draws the road as two strips of tape, and `track.profile` gives its exact heights, so the wheels ride the covers, ramps and pages themselves.
+The lap lies on things instead of ground (`src/world/maps/desk.ts`, 876 m, two wide sweepers). `MapDef.desk` lists what lies on the two desks at their real sizes, 1.5 m to the centimetre, and `src/world/desk/Desk.ts` builds them in code. `terrain.none` leaves the terrain out, `track.tape` draws the road as two strips of tape, and `track.profile` gives its exact heights, so the wheels ride the covers, ramps and pages themselves.
 
-- **Desk one:** cutting mat, drawing tablet, foam-board ramp, the RCNG book and the jump; back over card, a notebook and the laptop.
+- **Desk one:** cutting mat, drawing tablet, foam-board ramp, the RCNG book and a kicker on it; back over two books and the laptop.
+- **The jump:** a 14 m gap onto a flat sketchbook. Cars leave the lip at 14–27 m/s and land 17–49 m past it.
 - **Desk two** (`worktable.ts`) is the off-road half, and everything on it is still desk: brown paper for dirt, ridged foam for whoops, pencils for logs, an open book for a hill, spilled coffee for mud. What's loose (`loose.ts`) moves: crumpled paper has real bodies, pencil sharpenings are only drawn.
-- **Edges:** `deadly` and `floor` make a fall a wreck.
+- **The bridge** (`bridge.ts`, `MapDef.desk.span`): three steel rules between two stacks of books, hung on string lights from four ink bottles. The lights follow the hour.
+- **The studio** (`room.ts`): built at true scale and lit once as the lap loads, photographed out of focus into two cube maps (daylight; lamps and city), then thrown away. They're mixed by the hour on a box the room's size, and are also what the desk's things reflect. `sunlight.ts` shapes the sun as it comes through the window's panes.
+- **Edges:** `deadly` and `floor` make a fall a wreck; the studio's floor is solid.
 - **Screens:** the laptop and the tablet run Paper's Liquid Metal (`liquidMetal.ts`).
 
 ## Mars Crater Run

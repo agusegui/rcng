@@ -77,6 +77,24 @@ export interface TableDef {
     shavings: { x: number; z: number; radius: [number, number]; count: number }[]
 }
 
+/** Steel rules side by side from one stack of books to another, hung on string lights (bridge.ts). Along x. */
+export interface SpanDef {
+    /** The rules' two ends (x), the first on the far stack. */
+    from: number
+    to: number
+    z: number
+    /** How many, and how wide each is (m). */
+    rules: number
+    width: number
+    /** How far they hang at the middle. */
+    sag: number
+    /** Where they leave each stack: x, and the height of its top. */
+    free: [[x: number, y: number], [x: number, y: number]]
+    /** The ink bottles at each end: x, and what they stand on; `out`: how far either side of the middle. */
+    pylons: [x: number, y: number][]
+    out: number
+}
+
 export interface DeskDef {
     /** The desktop's middle and its size (m): x and z. */
     x: number
@@ -85,16 +103,15 @@ export interface DeskDef {
     depth: number
     mat: Lie & { width: number; depth: number; height: number; color: string; print: string }
     books: BookDef[]
-    /** Foam-board ramps, built under the road from one distance to another, both measured from a control point. */
-    ramps: { from: [point: number, offset: number]; to: [point: number, offset: number] }[]
+    /** Foam-board ramps, built under the road from one distance to another, both measured from a control point. `base`: what it stands on; `chevrons`: arrows of red tape on it. */
+    ramps: { from: Along; to: Along; base?: number; chevrons?: number }[]
     /** Steel rules carrying the road: their middle and their two ends' undersides. */
     ruler: { from: [x: number, y: number, z: number]; to: [x: number, y: number, z: number]; width: number }
     laptop: Lie & { width: number; depth: number; height: number }
     /** A drawing tablet lying flat, the road over its screen. */
     tablet?: Lie & { width: number; depth: number; height: number }
-    lamp: Lie & { aim: [x: number, z: number]; head: [x: number, y: number, z: number] }
-    /** Sheets of corrugated card the road crosses a drop on: each end's underside, and their width and thickness. */
-    bridges: { from: [x: number, y: number, z: number]; to: [x: number, y: number, z: number]; width: number; thick: number }[]
+    lamps: (Lie & { elbow: [x: number, y: number, z: number]; aim: [x: number, z: number]; head: [x: number, y: number, z: number] })[]
+    span?: SpanDef
     /** 35 mm film cameras, standing on their base, the lens toward local +z. */
     cameras: Lie[]
     rolls: RollDef[]

@@ -339,12 +339,8 @@ export class Stage implements CycleHost {
         this.camera.updateProjectionMatrix()
     }
 
-    /**
-     * Draw everything once, out of sight: what's behind the camera and what's still hidden (flames, a
-     * flash). A material's shader is compiled when it's first drawn, 0.2–0.3 s each on a browser's first
-     * visit, so left alone they'd stop the game in the middle of a lap.
-     */
-    warm(): void {
+    /** Show everything there is, in view or not, hidden or not (flames, a flash); what it returns puts it all back. */
+    private reveal(): () => void {
         const undo: (() => void)[] = []
         const lights = new Set<THREE.Object3D>()
         this.scene.traverse((object) => {
@@ -364,15 +360,47 @@ export class Stage implements CycleHost {
         for (const lamp of air.lamps) lamp.follow()
         this.scene.traverse(show)
         if (this.look) air.scene.traverse(show)
-        const canvas = this.renderer.domElement
-        canvas.style.visibility = 'hidden'
-        this.draw()
-        for (const step of undo) step()
-        requestAnimationFrame(() => requestAnimationFrame(() => (canvas.style.visibility = '')))
+        return () => undo.forEach((step) => step())
     }
 
-    render(): void {
+    /**
+     * Before the first picture: every shader, compiled side by side while the page stays awake. A
+     * material's is otherwise compiled when it's first drawn, 0.1–0.3 s each on a browser's first visit,
+     * one after the other. Nothing may be drawn until it's done.
+     */
+    async prepare(): Promise<void> {
+        this.cycle?.update()
+        const restore = this.reveal()
+        try {
+            await (this.look ? this.look.compile() : this.renderer.compileAsync(this.scene, this.camera))
+        } finally {
+            restore()
+        }
+    }
+
+    /** Draw everything once, out of sight, so no shader is left to stop the game in the middle of a lap. */
+    private warm(): void {
+        const restore = this.reveal()
+        this.draw()
+        restore()
+        // On to a new frame as three counts them: the look's passes draw once in each, and would keep this picture
+        ;(this.renderer as unknown as { _nodes: { nodeFrame: THREE.NodeFrame } })._nodes.nodeFrame.update()
+    }
+
+    /** How many cars there were when everything was last drawn. */
+    private cars = -1
+
+    /**
+     * `calm`: nobody is driving, so a pause costs nothing. Another car brings its own shaders, and its
+     * headlight makes new ones of everybody else's: all of it is compiled then, and what's out of view
+     * doesn't wait for a corner. The real picture goes over that one before either is shown.
+     */
+    render(calm = false): void {
         for (const lamp of air.lamps) lamp.follow()
+        if (calm && air.lamps.size !== this.cars) {
+            this.cars = air.lamps.size
+            this.warm()
+        }
         this.draw()
     }
 

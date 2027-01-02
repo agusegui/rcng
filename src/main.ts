@@ -409,7 +409,9 @@ async function start() {
         }
         saveCareer(career)
     }
-    void rivals
+    /** The first picture waits for the rivals: with them come the last of the shaders, and the lights all of them are made for. */
+    let gathered = false
+    const joined = rivals
         ?.spawn(lineup, world ? [1, 2, 3].map((slot) => world.gridPose(slot)) : PROVING_DUMMIES, FREE ? undefined : (cast) => vaultBuild(vaultOf(career, rivalRacer(cast.name)), cast.car))
         .then(() => exposeDev())
 
@@ -1765,6 +1767,7 @@ async function start() {
         const cars = [...driving().map((seat) => seat.vehicle), ...(rivals?.list.map((rival) => rival.vehicle) ?? [])]
         // ?dust: every car's wheels throw up the ground
         if (world?.dust && mode === 'drive') for (const car of cars) world.dust.kick(car, ticker.delta)
+        world?.desk?.room.update()
         world?.desk?.loose?.update(mode === 'drive' ? cars : [], ticker.deltaScaled)
         // ?trail: every car's tyres mark the road
         if (world?.track.marks && mode === 'drive') for (const car of cars) world.track.marks.record(car.wheels, car.slide)
@@ -1815,24 +1818,27 @@ async function start() {
         if (mode !== 'drive') return
         hud.update(ticker.delta, ticker.elapsed, ticker.scale, camera.theta)
     })
-    /** The first frame draws everything there is, so no shader is left to compile in a race. */
-    let cold = true
     ticker.on(Phase.render, () => {
         autoQuality.frame(performance.now())
         world?.track.marks?.flush(stage.renderer)
         world?.dust?.update(ticker.delta, stage.camera)
         refreshViews()
-        if (cold) stage.warm()
-        else stage.render()
-        cold = false
+        if (gathered) stage.render(mode !== 'drive' || !race || race.state === 'grid')
     })
 
     await stage.renderer.setAnimationLoop((time) => ticker.update(time))
+    const nextFrame = () => new Promise((done) => requestAnimationFrame(done))
+    void Promise.race([joined, new Promise((late) => setTimeout(late, 2500))])
+        .then(nextFrame)
+        .then(nextFrame) // their lamps are on by now, if it's dark
+        .then(() => stage.prepare())
+        .catch((error) => console.warn('shaders not prepared', error))
+        .finally(() => (gathered = true))
     // A few frames in (the first ones compile the new world's shaders), lift the curtain
     if (curtain) {
         let frames = 0
         const wait = () => {
-            if (++frames < 4) return void requestAnimationFrame(wait)
+            if (!gathered || ++frames < 4) return void requestAnimationFrame(wait)
             curtain.lift()
             lapStepsFrom = performance.now() + 500
         }

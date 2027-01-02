@@ -82,13 +82,17 @@ export class Look {
         return this.options
     }
 
+    private passes: THREE.PassNode[] = []
+
     private build(): void {
         const o = this.options
         const scenePass = this.fit(pass(this.scene, this.camera, { samples: 0 }))
         this.rtts = []
         const color = scenePass.getTextureNode('output')
         const depth = scenePass.getTextureNode('depth')
-        const haze = this.fit(new AirPass(scenePass, air.scene, this.camera)).getTextureNode('output')
+        const airPass = this.fit(new AirPass(scenePass, air.scene, this.camera))
+        this.passes = [scenePass, airPass]
+        const haze = airPass.getTextureNode('output')
         let node = vec4(color.rgb.mul(float(1).sub(haze.a)).add(haze.rgb), 1)
 
         if (o.ao) {
@@ -159,6 +163,11 @@ export class Look {
     }
 
     /** Focus on what the camera looks at (its view depth), then draw. */
+    /** Have the browser compile what both passes draw, on as many threads as it likes, before it's needed. */
+    async compile(): Promise<void> {
+        for (const each of this.passes) await each.compileAsync(this.renderer)
+    }
+
     render(target: THREE.Vector3): void {
         this.camera.getWorldDirection(this.forward)
         this.focus.value = Math.max(4, this.toTarget.copy(target).sub(this.camera.position).dot(this.forward))

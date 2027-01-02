@@ -17,11 +17,13 @@ import type { MapDef } from '../map/types'
 import { mulberry32 } from '../noise'
 import type { SetKit, SetMarker } from '../sets'
 import type { Bench } from './bench'
+import { suspension } from './bridge'
 import { camera, photos, roll, strips } from './film'
 import { liquidMetal } from './liquidMetal'
 import { Loose } from './loose'
 import { bar, blob, finish, finishMaterial, lie, on, Parts, plate, rod } from './parts'
-import { roomLight } from './room'
+import { FLOOR, Room } from './room'
+import { throughWindow } from './sunlight'
 import * as draw from './textures'
 import { INK, PAPER, RED, type Key } from './textures'
 import { KRAFT, worktable } from './worktable'
@@ -34,8 +36,6 @@ const rad = THREE.MathUtils.degToRad
 const sheetSize = { A3: [63, 44.5], A4: [44.5, 31.5], A5: [31.5, 22.2] } as const
 /** The desktop's thickness: 2 cm of ply. */
 const TOP = 3
-/** The room's floor, 73 cm down. */
-const FLOOR = 73 * CM
 /** desk-metal.webp and desk-metal-car.webp, width over height. */
 const METAL_ASPECT = 2.5
 const CAR_ASPECT = 1.84
@@ -47,6 +47,8 @@ export class Desk {
     readonly sets: SetKit = new Map()
     /** What a car can shove about. */
     readonly loose: Loose | null = null
+    /** The studio round the desks. */
+    readonly room: Room
     private readonly parts = new Parts()
     private readonly blocks: THREE.BufferGeometry[] = []
     private readonly material = finishMaterial()
@@ -57,13 +59,18 @@ export class Desk {
 
     constructor(def: MapDef, private readonly desk: DeskDef, private readonly track: Track, private readonly physics: Physics, stage: Stage) {
         this.group.name = 'desk'
-        stage.scene.environment = roomLight(stage.renderer)
+        this.room = new Room(stage.renderer)
+        this.group.add(this.room.mesh)
+        // Its floorboards, for whatever goes over the edge
+        this.solid(new THREE.Matrix4().setPosition(50, -FLOOR, 165), [460, 20, 360], 0, -20, 0, 'asphalt')
+        stage.scene.environment = this.room.reflection
+        throughWindow(stage.sun)
         stage.scene.environmentIntensity = def.environment.indoor?.reflection ?? 1
 
         this.footprint(desk.mat, desk.mat.width, desk.mat.depth, desk.mat.height)
         for (const book of desk.books) if (!book.y) this.footprint(book, book.width, book.depth, book.height)
         this.footprint(desk.laptop, desk.laptop.width, desk.laptop.depth, desk.laptop.height)
-        this.footprint(desk.lamp, 21, 21, 3, true)
+        for (const lamp of desk.lamps) this.footprint(lamp, 21, 21, 3, true)
         for (const pencil of desk.pencils) this.footprint(pencil, 27 * (pencil.length ?? 1), 1, 1)
         for (const pen of desk.pens) this.footprint(pen, 21, 1.2, 1.2)
         for (const bottle of desk.bottles) this.footprint(bottle, 21, 9, 4)
@@ -90,11 +97,11 @@ export class Desk {
         this.top(desk, this.shade(0.2))
         this.mat()
         for (const book of desk.books) this.book(book)
-        for (const ramp of desk.ramps) this.ramp(this.along(ramp.from), this.along(ramp.to))
+        for (const ramp of desk.ramps) this.ramp(this.along(ramp.from), this.along(ramp.to), ramp.base, ramp.chevrons)
         this.rule()
         this.laptop()
         if (desk.tablet) this.tablet(desk.tablet)
-        this.lamp()
+        for (const lamp of desk.lamps) this.lamp(lamp)
         this.sheets(desk.sheets)
         for (const pencil of desk.pencils) this.pencil(this.frame(pencil), pencil.color, pencil.length ?? 1)
         for (const pen of desk.pens) this.pen(pen, pen.color)
@@ -104,7 +111,6 @@ export class Desk {
         for (const eraser of desk.erasers) this.eraser(this.parts, this.frame(eraser), eraser.color, true)
         for (const tape of desk.tapes) this.tape(this.parts, this.frame(tape), tape.color, true)
         for (const clip of desk.clips) this.clip(this.parts, this.frame(clip), clip.color, true)
-        for (const bridge of desk.bridges) this.bridge(bridge)
         const bench: Bench = {
             parts: this.parts,
             track,
@@ -115,6 +121,7 @@ export class Desk {
             mesh: (name, geometry, material) => this.mesh(name, geometry, material),
             solid: (...args) => this.solid(...args),
         }
+        if (desk.span) suspension(bench, desk.span, (frame, color) => this.clip(this.parts, frame, color, false))
         for (const at of desk.cameras) camera(bench, at)
         const films: THREE.BufferGeometry[] = []
         for (const def of desk.rolls) roll(bench, def, films)
@@ -135,7 +142,6 @@ export class Desk {
         pages.castShadow = true
         this.arch()
         this.paddock()
-        this.floor()
     }
 
     // ------------------------------------------------------------------ helpers
@@ -226,6 +232,8 @@ export class Desk {
         edge.castShadow = true
         this.physics.addFixedBox({ halfExtents: [width / 2, TOP / 2, depth / 2], position: { x, y: -TOP / 2, z }, surface: 'asphalt' })
 
+        // Its underside, seen on the way down
+        this.parts.add(new THREE.PlaneGeometry(width, depth).rotateX(Math.PI / 2), '#a5794e', finish.wood, new THREE.Matrix4().setPosition(x, -TOP, z))
         // Its legs, down to the floor
         for (const sx of [-1, 1]) for (const sz of [-1, 1]) this.parts.add(new THREE.BoxGeometry(6, FLOOR - TOP, 6), '#26272a', finish.enamel, new THREE.Matrix4().setPosition(x + sx * (width / 2 - 9), -(FLOOR + TOP) / 2, z + sz * (depth / 2 - 9)))
     }
@@ -386,7 +394,7 @@ export class Desk {
     }
 
     /** Foam board under the road, as a model-maker builds a ramp: a deck, and sides cut to fit under it. */
-    private ramp(from: number, to: number): void {
+    private ramp(from: number, to: number, base = 0, chevrons = 0): void {
         const m = this.track.samples.length
         const first = this.track.indexAt(from)
         const count = (this.track.indexAt(to) - first + m) % m
@@ -394,9 +402,9 @@ export class Desk {
         const rows = Array.from({ length: count + 1 }, (_, k) => {
             const s = this.track.samples[(first + k) % m]
             const half = s.width / 2 + 0.9
-            const at = (lateral: number, y: number) => s.position.clone().addScaledVector(s.right, lateral).setY(Math.max(0, y))
+            const at = (lateral: number, y: number) => s.position.clone().addScaledVector(s.right, lateral).setY(Math.max(base, y))
             const top = s.position.y - 0.02
-            return { l: at(-half, top), r: at(half, top), lb: at(-half, top - DECK), rb: at(half, top - DECK), lf: at(-half + 0.6, 0), rf: at(half - 0.6, 0), lt: at(-half + 0.6, top - DECK), rt: at(half - 0.6, top - DECK) }
+            return { l: at(-half, top), r: at(half, top), lb: at(-half, top - DECK), rb: at(half, top - DECK), lf: at(-half + 0.6, base), rf: at(half - 0.6, base), lt: at(-half + 0.6, top - DECK), rt: at(half - 0.6, top - DECK) }
         })
         const skin = (pick: (row: (typeof rows)[number]) => [THREE.Vector3, THREE.Vector3]) => {
             const positions: number[] = []
@@ -411,7 +419,7 @@ export class Desk {
             return geometry
         }
         const faces: [THREE.BufferGeometry, string][] = [
-            [skin((row) => [row.l, row.r]), '#f6f4ee'],
+            [skin((row) => [row.l, row.r]), '#cfcabf'],
             // The cut edge shows the foam between its two papers
             [skin((row) => [row.lb, row.l]), '#dcd9d0'],
             [skin((row) => [row.r, row.rb]), '#dcd9d0'],
@@ -424,33 +432,46 @@ export class Desk {
             this.parts.add(geometry, paint, finish.card)
         }
         this.physics.addTrimesh(new Float32Array(solid), new Uint32Array(solid.length / 3).map((_, i) => i), 'asphalt')
+        // Its high end, where it has one: closed like the sides
+        const end = rows[count]
+        if (end.l.y > base + DECK * 2)
+            for (const [p, q, low, lower, paint] of [[end.l, end.r, end.lb, end.rb, '#dcd9d0'], [end.lt, end.rt, end.lf, end.rf, '#efece4']] as const) {
+                const face = new THREE.BufferGeometry()
+                face.setAttribute('position', new THREE.Float32BufferAttribute([p, q, lower, p, lower, low].flatMap((corner) => corner.toArray()), 3))
+                face.computeVertexNormals()
+                this.parts.add(face, paint, finish.card)
+            }
+        this.chevrons(from, to, chevrons)
+        if (base) return
         const a = rows[0].l
         const b = rows[count].r
         this.footprints.push({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, w: Math.abs(a.x - b.x), d: Math.abs(a.z - b.z), yaw: 0, height: 2 })
     }
 
-    /** A sheet of corrugated card from one thing to another, a strip of tape holding each end down. */
-    private bridge({ from, to, width, thick }: DeskDef['bridges'][number]): void {
-        const [a, b] = [v(...from), v(...to)]
-        const length = a.distanceTo(b)
-        const along = b.clone().sub(a).normalize()
-        const across = along.clone().cross(v(0, 1, 0)).normalize()
-        const frame = new THREE.Matrix4().makeBasis(along, across.clone().cross(along), across).setPosition(a.clone().add(b).multiplyScalar(0.5))
-        this.parts.add(new THREE.BoxGeometry(length, 0.07, width), '#c29866', finish.card, on(frame, 0, thick - 0.035, 0))
-        this.parts.add(new THREE.BoxGeometry(length, 0.07, width), '#b98c59', finish.card, on(frame, 0, 0.035, 0))
-        // The flutes between its papers, seen along the cut edges
-        const core = new THREE.Shape([new THREE.Vector2(-length / 2, 0.07)])
-        const waves = Math.round(length / 0.5)
-        for (let i = 0; i <= waves * 2; i++) core.lineTo(-length / 2 + (i * length) / (waves * 2), i % 2 ? thick - 0.07 : 0.07)
-        core.lineTo(length / 2, thick - 0.07).lineTo(-length / 2, thick - 0.07)
-        for (const side of [-1, 1]) {
-            const flutes = new THREE.ExtrudeGeometry(core, { depth: 0.02, bevelEnabled: false })
-            this.parts.add(flutes, '#80582f', finish.card, on(frame, 0, 0, side * (width / 2 - 0.06)), true)
+    /** Arrows of red tape up a ramp, pointing the way. */
+    private chevrons(from: number, to: number, count: number): void {
+        const step = (to - from) / (count + 0.4)
+        const spot = (lateral: number, d: number) => {
+            const i = (d / this.track.spacing) % this.track.samples.length
+            const [s, n] = [this.track.samples[Math.floor(i)], this.track.samples[(Math.floor(i) + 1) % this.track.samples.length]]
+            return s.position.clone().lerp(n.position, i % 1).addScaledVector(s.right, lateral).add(v(0, 0.012, 0))
         }
-        // Faint lines across it, where the flutes print through
-        for (let x = -length / 2 + 0.6; x < length / 2; x += 1.2) this.parts.add(new THREE.BoxGeometry(0.05, 0.012, width - 0.1), '#b58a58', finish.card, on(frame, x, thick, 0))
-        for (const end of [-1, 1]) for (const side of [-1, 1]) this.parts.add(plate(5.4, 2.9, 0.03, 0.03, 0.005, 1), '#e3d6b4', finish.paper, on(frame, end * (length / 2 - 0.6), thick, side * (width / 2 - 2.6)))
-        this.solid(frame, [length / 2, thick / 2, width / 2], 0, thick / 2, 0, 'asphalt')
+        const positions: number[] = []
+        for (let k = 0; k < count; k++) {
+            const tip = from + step * (k + 1)
+            for (const side of [-1, 1])
+                for (let i = 0; i < 6; i++) {
+                    const [l0, l1] = [side * i * 0.62, side * (i + 1) * 0.62]
+                    const [d0, d1] = [tip - Math.abs(l0) * 0.75, tip - Math.abs(l1) * 0.75]
+                    const [p, q, m, n] = [spot(l0, d0), spot(l1, d1), spot(l1, d1 - 1.25), spot(l0, d0 - 1.25)]
+                    for (const c of side > 0 ? [p, m, q, p, n, m] : [p, q, m, p, m, n]) positions.push(c.x, c.y, c.z)
+                }
+        }
+        if (!positions.length) return
+        const tape = new THREE.BufferGeometry()
+        tape.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+        tape.computeVertexNormals()
+        this.parts.add(tape, RED, finish.paper)
     }
 
     /** The steel rule, lying from one thing to another. */
@@ -561,8 +582,7 @@ export class Desk {
     }
 
     /** An anglepoise: a heavy foot, two pairs of rods, a shade. At night it lights the back of the lap. */
-    private lamp(): void {
-        const at = this.desk.lamp
+    private lamp(at: DeskDef['lamps'][number]): void {
         const parts = this.parts
         const black = '#1d1e20'
         const foot = v(at.x, 0, at.z)
@@ -571,7 +591,7 @@ export class Desk {
         const profile = [[0, 0], [10.4, 0], [10.5, 0.3], [10.5, 1.2], [10, 1.6], [2.2, 2.2], [1.3, 3], [1.3, 5], [0, 5]].map(([x, y]) => new THREE.Vector2(x, y))
         parts.add(new THREE.LatheGeometry(profile, 48), black, finish.enamel, new THREE.Matrix4().setPosition(foot))
         const shoulder = foot.clone().setY(5)
-        const elbow = foot.clone().add(v(13, 46, -6))
+        const elbow = v(...at.elbow)
         const neck = head.clone().add(v(5, 5, 0))
         const pair = (a: THREE.Vector3, b: THREE.Vector3) => {
             const side = b.clone().sub(a).cross(v(0, 1, 0)).normalize().multiplyScalar(0.8)
@@ -767,14 +787,5 @@ export class Desk {
         // Two sticky notes and a dropped pencil stub
         parts.add(plate(7.6, 7.6, 0.5, 0.02, 0.01, 1), '#ecc94b', finish.paper, at(3.2, 0, 9.2, 14))
         this.sets.set('paddock', { meshes: { solid: parts.merge(), cloth: null, glow: null }, markers, material: this.material })
-    }
-
-    /** The floor, 73 cm down, so there's somewhere to fall to. */
-    private floor(): void {
-        const ground = new THREE.Mesh(new THREE.CircleGeometry(900, 48), new THREE.MeshStandardMaterial({ color: '#7d5a3e', roughness: 0.8 }))
-        ground.rotation.x = -Math.PI / 2
-        ground.position.y = -FLOOR
-        ground.name = 'desk:floor'
-        this.group.add(ground)
     }
 }
